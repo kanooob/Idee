@@ -1,0 +1,6 @@
+{
+  "name": "Mes Idée",
+  "description": "Application de prise de notes Markdown organisée par projets dans un style épuré inspiré de Samsung Notes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

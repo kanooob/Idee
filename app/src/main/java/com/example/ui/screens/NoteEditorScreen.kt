@@ -1,0 +1,820 @@
+package com.example.ui.screens
+
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.FormatBold
+import androidx.compose.material.icons.rounded.FormatItalic
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.data.ProjectEntity
+import com.example.ui.NoteEditorViewModel
+import com.example.ui.components.ProjectIcons
+import com.example.ui.formatRelativeDateTime
+import com.example.ui.markdown.MarkdownDocument
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NoteEditorScreen(
+    viewModel: NoteEditorViewModel,
+    onNoteSaved: () -> Unit,
+    onNavigateBack: () -> Unit,
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val projects by viewModel.allProjects.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val contentFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val density = LocalDensity.current
+
+    var showProjectSheet by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+    var showTopMenu by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                viewModel.autoSaveOnBackground()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    val handleExit = { showToast: Boolean ->
+        viewModel.saveAndExit { savedProjectName ->
+            if (savedProjectName != null) {
+                onNoteSaved()
+                if (showToast) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.saved_to_project_toast, savedProjectName),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+            onNavigateBack()
+        }
+    }
+
+    BackHandler {
+        handleExit(false)
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
+        bottomBar = {
+            if (!uiState.isPreviewMode) {
+                MarkdownToolbar(
+                    canUndo = uiState.canUndo,
+                    canRedo = uiState.canRedo,
+                    onBoldClick = { viewModel.insertMarkdownSnippet("**", "**") },
+                    onItalicClick = { viewModel.insertMarkdownSnippet("*", "*") },
+                    onBulletClick = { viewModel.insertMarkdownSnippet("- ", linePrefix = true) },
+                    onTaskClick = { viewModel.insertMarkdownSnippet("- [ ] ", linePrefix = true) },
+                    onQuoteClick = { viewModel.insertMarkdownSnippet("> ", linePrefix = true) },
+                    onUndoClick = { viewModel.undo() },
+                    onRedoClick = { viewModel.redo() },
+                )
+            } else {
+                Spacer(modifier = Modifier.navigationBarsPadding())
+            }
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .statusBarsPadding(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = { handleExit(false) },
+                    modifier = Modifier.testTag("editor_back_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.cd_back),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (uiState.selectedProjectName != null) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable { showProjectSheet = true }
+                        .testTag("editor_project_selector_button"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (uiState.selectedProjectName != null) {
+                                ProjectIcons.resolve(
+                                    uiState.selectedProjectIconKey,
+                                    uiState.selectedProjectIsDefaultOther,
+                                )
+                            } else {
+                                Icons.Outlined.Folder
+                            },
+                            contentDescription = null,
+                            tint = if (uiState.selectedProjectName != null) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = uiState.selectedProjectName
+                                ?: stringResource(R.string.editor_choose_project),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (uiState.selectedProjectName != null) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = if (uiState.selectedProjectName != null) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+
+                Box {
+                    IconButton(
+                        onClick = { showTopMenu = true },
+                        modifier = Modifier.testTag("editor_more_options_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = stringResource(R.string.cd_more_options),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = showTopMenu,
+                        onDismissRequest = { showTopMenu = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (uiState.isPreviewMode) {
+                                        stringResource(R.string.cd_edit_markdown)
+                                    } else {
+                                        stringResource(R.string.cd_preview_markdown)
+                                    },
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (uiState.isPreviewMode) {
+                                        Icons.Outlined.Edit
+                                    } else {
+                                        Icons.Outlined.Visibility
+                                    },
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                showTopMenu = false
+                                viewModel.togglePreviewMode()
+                            },
+                            modifier = Modifier.testTag("editor_toggle_preview_button"),
+                        )
+
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.cd_save_note)) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            onClick = {
+                                showTopMenu = false
+                                handleExit(true)
+                            },
+                            modifier = Modifier.testTag("editor_save_button"),
+                        )
+
+                        if (uiState.noteId != null) {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.cd_delete_note),
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Delete,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                },
+                                onClick = {
+                                    showTopMenu = false
+                                    showDeleteDialog = true
+                                },
+                                modifier = Modifier.testTag("editor_delete_button"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+            val verticalScroll = rememberScrollState()
+            val noteLineHeightSp = 26.sp
+            val lineHeightPx = remember(density) { with(density) { noteLineHeightSp.toPx() } }
+            val guideLineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(verticalScroll)
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+            ) {
+                if (uiState.selectedProjectId == null && !uiState.isPreviewMode) {
+                    Text(
+                        text = stringResource(R.string.editor_project_fallback_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 10.dp),
+                    )
+                }
+
+                if (uiState.isPreviewMode) {
+                    Text(
+                        text = uiState.title.ifBlank {
+                            stringResource(R.string.editor_untitled_note)
+                        },
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = if (uiState.title.isBlank()) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        softWrap = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    if (uiState.content.text.isBlank()) {
+                        Text(
+                            text = stringResource(R.string.editor_preview_empty),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            softWrap = true,
+                        )
+                    } else {
+                        MarkdownDocument(
+                            markdown = uiState.content.text,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                } else {
+                    BasicTextField(
+                        value = uiState.title,
+                        onValueChange = viewModel::updateTitle,
+                        textStyle = MaterialTheme.typography.headlineMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("editor_title_input"),
+                        decorationBox = { innerTextField ->
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                if (uiState.title.isEmpty()) {
+                                    Text(
+                                        text = stringResource(R.string.editor_title_placeholder),
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Ruled notebook page: BasicTextField wraps existing lines, and tapping
+                    // any line below immediately jumps the cursor there without pressing Enter.
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .drawBehind {
+                                val step = lineHeightPx.coerceAtLeast(20f)
+                                var y = step
+                                while (y < size.height) {
+                                    drawLine(
+                                        color = guideLineColor,
+                                        start = Offset(0f, y),
+                                        end = Offset(size.width, y),
+                                        strokeWidth = 1.dp.toPx(),
+                                    )
+                                    y += step
+                                }
+                            },
+                    ) {
+                        BasicTextField(
+                            value = uiState.content,
+                            onValueChange = viewModel::updateContent,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                                lineHeight = noteLineHeightSp,
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(contentFocusRequester)
+                                .testTag("editor_content_input"),
+                            decorationBox = { innerTextField ->
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    if (uiState.content.text.isEmpty()) {
+                                        Text(
+                                            text = stringResource(R.string.editor_content_placeholder),
+                                            style = MaterialTheme.typography.bodyLarge.copy(
+                                                lineHeight = noteLineHeightSp,
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            },
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 460.dp)
+                                .pointerInput(lineHeightPx) {
+                                    detectTapGestures { tapOffset ->
+                                        val extraLines = ((tapOffset.y / lineHeightPx).toInt() + 1)
+                                            .coerceIn(1, 50)
+                                        viewModel.jumpToEmptyLine(extraLines)
+                                        contentFocusRequester.requestFocus()
+                                        keyboardController?.show()
+                                    }
+                                }
+                                .testTag("editor_empty_lines_tap_area"),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showProjectSheet) {
+        ProjectPickerBottomSheet(
+            projects = projects,
+            selectedProjectId = uiState.selectedProjectId,
+            errorMessage = uiState.projectError,
+            onDismiss = {
+                viewModel.clearProjectError()
+                showProjectSheet = false
+            },
+            onSelectProject = { project ->
+                viewModel.selectProject(project)
+                showProjectSheet = false
+            },
+            onCreateProject = { name ->
+                viewModel.createAndSelectProject(name) {
+                    showProjectSheet = false
+                }
+            },
+        )
+    }
+
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            title = { Text(stringResource(R.string.delete_note_dialog_title)) },
+            text = { Text(stringResource(R.string.delete_note_dialog_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteDialog = false
+                        viewModel.deleteNote(onDeleted = onNavigateBack)
+                    },
+                    modifier = Modifier.testTag("confirm_delete_note_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_delete),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDeleteDialog = false },
+                    modifier = Modifier.testTag("cancel_delete_note_button"),
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun MarkdownToolbar(
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onBoldClick: () -> Unit,
+    onItalicClick: () -> Unit,
+    onBulletClick: () -> Unit,
+    onTaskClick: () -> Unit,
+    onQuoteClick: () -> Unit,
+    onUndoClick: () -> Unit,
+    onRedoClick: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        tonalElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = onBoldClick,
+                    modifier = Modifier.testTag("md_btn_bold"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FormatBold,
+                        contentDescription = stringResource(R.string.md_action_bold),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onItalicClick,
+                    modifier = Modifier.testTag("md_btn_italic"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FormatItalic,
+                        contentDescription = stringResource(R.string.md_action_italic),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onBulletClick,
+                    modifier = Modifier.testTag("md_btn_list"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                        contentDescription = stringResource(R.string.md_action_list),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onTaskClick,
+                    modifier = Modifier.testTag("md_btn_task"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CheckBox,
+                        contentDescription = stringResource(R.string.md_action_task),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onQuoteClick,
+                    modifier = Modifier.testTag("md_btn_quote"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FormatQuote,
+                        contentDescription = stringResource(R.string.md_action_quote),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                VerticalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier
+                        .height(22.dp)
+                        .padding(horizontal = 2.dp),
+                )
+
+                IconButton(
+                    enabled = canUndo,
+                    onClick = onUndoClick,
+                    modifier = Modifier.testTag("md_btn_undo"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Undo,
+                        contentDescription = stringResource(R.string.md_action_undo),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(
+                    enabled = canRedo,
+                    onClick = onRedoClick,
+                    modifier = Modifier.testTag("md_btn_redo"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Redo,
+                        contentDescription = stringResource(R.string.md_action_redo),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ProjectPickerBottomSheet(
+    projects: List<ProjectEntity>,
+    selectedProjectId: Long?,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onSelectProject: (ProjectEntity) -> Unit,
+    onCreateProject: (String) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var newProjectName by remember { mutableStateOf("") }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.picker_title),
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = newProjectName,
+                    onValueChange = { newProjectName = it },
+                    label = { Text(stringResource(R.string.picker_new_project_label)) },
+                    placeholder = { Text(stringResource(R.string.picker_new_project_placeholder)) },
+                    singleLine = true,
+                    isError = errorMessage != null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("new_project_name_input"),
+                )
+
+                Button(
+                    onClick = { onCreateProject(newProjectName) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("create_project_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.picker_create_button))
+                }
+            }
+
+            if (errorMessage != null) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            Text(
+                text = stringResource(R.string.picker_existing_header),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(
+                    items = projects,
+                    key = { it.id },
+                ) { project ->
+                    val isSelected = project.id == selectedProjectId
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.background
+                        },
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            },
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onSelectProject(project) }
+                            .testTag("picker_project_item_${project.id}"),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = ProjectIcons.resolve(project.iconKey, project.isDefaultOther),
+                                contentDescription = null,
+                                tint = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = project.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = formatRelativeDateTime(project.updatedAt),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

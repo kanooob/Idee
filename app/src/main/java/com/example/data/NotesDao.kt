@@ -1,0 +1,73 @@
+package com.example.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface NotesDao {
+    @Query(
+        """
+        SELECT p.id, p.name, p.iconKey, p.isDefaultOther, p.createdAt, p.updatedAt, COUNT(n.id) AS noteCount
+        FROM projects p
+        LEFT JOIN notes n ON p.id = n.projectId
+        GROUP BY p.id
+        ORDER BY p.updatedAt DESC
+        """
+    )
+    fun observeProjectsWithCount(): Flow<List<ProjectWithCount>>
+
+    @Query("SELECT * FROM projects ORDER BY updatedAt DESC")
+    fun observeAllProjects(): Flow<List<ProjectEntity>>
+
+    @Query("SELECT * FROM projects WHERE id = :projectId LIMIT 1")
+    fun observeProjectById(projectId: Long): Flow<ProjectEntity?>
+
+    @Query("SELECT * FROM projects WHERE id = :projectId LIMIT 1")
+    suspend fun getProjectById(projectId: Long): ProjectEntity?
+
+    @Query("SELECT * FROM projects WHERE isDefaultOther = 1 LIMIT 1")
+    suspend fun getDefaultOtherProject(): ProjectEntity?
+
+    @Query("SELECT * FROM projects WHERE LOWER(TRIM(name)) = LOWER(TRIM(:name)) LIMIT 1")
+    suspend fun getProjectByName(name: String): ProjectEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertProject(project: ProjectEntity): Long
+
+    @Query("UPDATE projects SET updatedAt = :timestamp WHERE id = :projectId")
+    suspend fun touchProject(projectId: Long, timestamp: Long)
+
+    @Query("UPDATE projects SET name = :newName, updatedAt = :timestamp WHERE id = :projectId")
+    suspend fun renameProject(projectId: Long, newName: String, timestamp: Long)
+
+    @Query("UPDATE projects SET iconKey = :iconKey, updatedAt = :timestamp WHERE id = :projectId")
+    suspend fun updateProjectIcon(projectId: Long, iconKey: String, timestamp: Long)
+
+    @Query("DELETE FROM projects WHERE id = :projectId")
+    suspend fun deleteProjectById(projectId: Long)
+
+    @Query("SELECT * FROM notes WHERE projectId = :projectId ORDER BY updatedAt DESC")
+    fun observeNotesForProject(projectId: Long): Flow<List<NoteEntity>>
+
+    @Query("SELECT * FROM notes WHERE id = :noteId LIMIT 1")
+    suspend fun getNoteById(noteId: Long): NoteEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertNote(note: NoteEntity): Long
+
+    @Update
+    suspend fun updateNote(note: NoteEntity)
+
+    @Query("SELECT * FROM projects ORDER BY updatedAt DESC")
+    suspend fun getAllProjectsSnapshot(): List<ProjectEntity>
+
+    @Query("SELECT * FROM notes ORDER BY updatedAt DESC")
+    suspend fun getAllNotesSnapshot(): List<NoteEntity>
+
+    @Query("DELETE FROM notes WHERE id = :noteId")
+    suspend fun deleteNoteById(noteId: Long)
+}
