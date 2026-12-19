@@ -3,7 +3,6 @@ package com.example.nostr
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.MutableContextWrapper
 import androidx.credentials.CreatePasswordRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
@@ -11,8 +10,11 @@ import androidx.credentials.GetPasswordOption
 import androidx.credentials.PasswordCredential
 import androidx.credentials.exceptions.CreateCredentialCancellationException
 import androidx.credentials.exceptions.CreateCredentialException
+import androidx.credentials.exceptions.CreateCredentialProviderConfigurationException
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.NoCredentialException
 import kotlinx.coroutines.CancellationException
 
 sealed interface PasswordSaveOutcome {
@@ -24,6 +26,7 @@ sealed interface PasswordSaveOutcome {
 sealed interface PasswordLoadOutcome {
     data class Loaded(val pseudo: String, val keySecret: String) : PasswordLoadOutcome
     data object Cancelled : PasswordLoadOutcome
+    data object NotFound : PasswordLoadOutcome
     data class Failed(val reason: String) : PasswordLoadOutcome
 }
 
@@ -49,7 +52,7 @@ object PasswordManagerHelper {
         )
         return try {
             credentialManager.createCredential(
-                context = MutableContextWrapper(activity),
+                context = activity,
                 request = request,
             )
             PasswordSaveOutcome.Saved
@@ -57,6 +60,8 @@ object PasswordManagerHelper {
             throw e
         } catch (_: CreateCredentialCancellationException) {
             PasswordSaveOutcome.Cancelled
+        } catch (_: CreateCredentialProviderConfigurationException) {
+            PasswordSaveOutcome.Unavailable("Aucun gestionnaire de mots de passe configuré sur cet appareil")
         } catch (e: CreateCredentialException) {
             PasswordSaveOutcome.Unavailable(e.errorMessage?.toString() ?: "Gestionnaire indisponible")
         } catch (e: Exception) {
@@ -73,7 +78,7 @@ object PasswordManagerHelper {
         )
         return try {
             val response = credentialManager.getCredential(
-                context = MutableContextWrapper(activity),
+                context = activity,
                 request = request,
             )
             val cred = response.credential
@@ -83,12 +88,16 @@ object PasswordManagerHelper {
                     keySecret = cred.password,
                 )
             } else {
-                PasswordLoadOutcome.Failed("Aucune clé mot de passe trouvée")
+                PasswordLoadOutcome.NotFound
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: GetCredentialCancellationException) {
             PasswordLoadOutcome.Cancelled
+        } catch (_: NoCredentialException) {
+            PasswordLoadOutcome.NotFound
+        } catch (_: GetCredentialProviderConfigurationException) {
+            PasswordLoadOutcome.Failed("Aucun gestionnaire de mots de passe disponible")
         } catch (e: GetCredentialException) {
             PasswordLoadOutcome.Failed(e.errorMessage?.toString() ?: "Aucune clé enregistrée")
         } catch (e: Exception) {

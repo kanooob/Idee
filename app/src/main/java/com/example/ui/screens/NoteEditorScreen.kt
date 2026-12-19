@@ -93,7 +93,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.ProjectEntity
 import com.example.ui.NoteEditorViewModel
-import com.example.ui.components.ProjectIcons
+import com.example.ui.components.ProjectAvatar
 import com.example.ui.formatRelativeDateTime
 import com.example.ui.markdown.MarkdownDocument
 
@@ -217,23 +217,23 @@ fun NoteEditorScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
                     ) {
-                        Icon(
-                            imageVector = if (uiState.selectedProjectName != null) {
-                                ProjectIcons.resolve(
-                                    uiState.selectedProjectIconKey,
-                                    uiState.selectedProjectIsDefaultOther,
-                                )
-                            } else {
-                                Icons.Outlined.Folder
-                            },
-                            contentDescription = null,
-                            tint = if (uiState.selectedProjectName != null) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(18.dp),
-                        )
+                        if (uiState.selectedProjectName != null) {
+                            ProjectAvatar(
+                                iconKey = uiState.selectedProjectIconKey,
+                                imageBase64 = uiState.selectedProjectImageBase64,
+                                isDefaultOther = uiState.selectedProjectIsDefaultOther,
+                                size = 22.dp,
+                                cornerRadius = 6.dp,
+                                iconSize = 15.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = uiState.selectedProjectName
@@ -778,15 +778,13 @@ private fun ProjectPickerBottomSheet(
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                imageVector = ProjectIcons.resolve(project.iconKey, project.isDefaultOther),
-                                contentDescription = null,
-                                tint = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(22.dp),
+                            ProjectAvatar(
+                                iconKey = project.iconKey,
+                                imageBase64 = project.imageBase64,
+                                isDefaultOther = project.isDefaultOther,
+                                size = 34.dp,
+                                cornerRadius = 10.dp,
+                                iconSize = 19.dp,
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {

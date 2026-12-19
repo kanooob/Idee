@@ -8,6 +8,7 @@ data class ProjectEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val name: String,
     val iconKey: String = "",
+    val imageBase64: String = "",
     val isDefaultOther: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),

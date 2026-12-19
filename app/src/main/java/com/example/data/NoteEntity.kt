@@ -22,6 +22,7 @@ data class NoteEntity(
     val projectId: Long,
     val title: String,
     val content: String,
+    val reminderAt: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
 )

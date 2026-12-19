@@ -117,6 +117,29 @@ class NotesRepository(private val dao: NotesDao) {
         dao.updateProjectIcon(projectId, iconKey, System.currentTimeMillis())
     }
 
+    suspend fun updateProjectImage(projectId: Long, imageBase64: String) {
+        dao.updateProjectImage(projectId, imageBase64, System.currentTimeMillis())
+    }
+
+    suspend fun renameNote(noteId: Long, newTitle: String): NoteEntity? {
+        val note = dao.getNoteById(noteId) ?: return null
+        val now = System.currentTimeMillis()
+        val trimmed = newTitle.trim()
+        dao.renameNote(noteId, trimmed, now)
+        dao.touchProject(note.projectId, now)
+        return note.copy(title = trimmed, updatedAt = now)
+    }
+
+    suspend fun updateNoteReminder(noteId: Long, reminderAt: Long?): NoteEntity? {
+        val note = dao.getNoteById(noteId) ?: return null
+        val now = System.currentTimeMillis()
+        dao.updateNoteReminder(noteId, reminderAt, now)
+        dao.touchProject(note.projectId, now)
+        return note.copy(reminderAt = reminderAt, updatedAt = now)
+    }
+
+    suspend fun getNotesWithReminder(): List<NoteEntity> = dao.getNotesWithReminder()
+
     suspend fun deleteProject(projectId: Long) {
         dao.deleteProjectById(projectId)
     }
@@ -138,14 +161,20 @@ class NotesRepository(private val dao: NotesDao) {
             val resolved = if (remoteProj.isDefaultOther) {
                 val other = ensureOtherProject()
                 if (remoteProj.iconKey.isNotBlank() && other.iconKey.isBlank()) {
-                    dao.updateProjectIcon(other.id, remoteProj.iconKey, other.updatedAt)
+                    dao.updateProjectIcon(other.id, remoteProj.iconKey, remoteProj.updatedAt)
+                }
+                if (remoteProj.imageBase64 != other.imageBase64 && (other.imageBase64.isBlank() || remoteProj.updatedAt > other.updatedAt)) {
+                    dao.updateProjectImage(other.id, remoteProj.imageBase64, maxOf(other.updatedAt, remoteProj.updatedAt))
                 }
                 other
             } else {
                 val existing = dao.getProjectByName(remoteProj.name)
                 if (existing != null) {
-                    if (remoteProj.iconKey.isNotBlank() && existing.iconKey.isBlank()) {
-                        dao.updateProjectIcon(existing.id, remoteProj.iconKey, existing.updatedAt)
+                    if (remoteProj.iconKey.isNotBlank() && (existing.iconKey.isBlank() || remoteProj.updatedAt > existing.updatedAt)) {
+                        dao.updateProjectIcon(existing.id, remoteProj.iconKey, maxOf(existing.updatedAt, remoteProj.updatedAt))
+                    }
+                    if (remoteProj.imageBase64 != existing.imageBase64 && (existing.imageBase64.isBlank() || remoteProj.updatedAt > existing.updatedAt)) {
+                        dao.updateProjectImage(existing.id, remoteProj.imageBase64, maxOf(existing.updatedAt, remoteProj.updatedAt))
                     }
                     existing
                 } else {
@@ -153,6 +182,7 @@ class NotesRepository(private val dao: NotesDao) {
                         ProjectEntity(
                             name = remoteProj.name,
                             iconKey = remoteProj.iconKey,
+                            imageBase64 = remoteProj.imageBase64,
                             isDefaultOther = false,
                             createdAt = remoteProj.createdAt,
                             updatedAt = remoteProj.updatedAt,
@@ -162,6 +192,7 @@ class NotesRepository(private val dao: NotesDao) {
                         id = insertedId,
                         name = remoteProj.name,
                         iconKey = remoteProj.iconKey,
+                        imageBase64 = remoteProj.imageBase64,
                         isDefaultOther = false,
                         createdAt = remoteProj.createdAt,
                         updatedAt = remoteProj.updatedAt,
@@ -179,6 +210,10 @@ class NotesRepository(private val dao: NotesDao) {
                 local.projectId == targetProjectId &&
                     local.createdAt == remoteNote.createdAt &&
                     local.title == remoteNote.title
+            } ?: existingNotes.firstOrNull { local ->
+                local.projectId == targetProjectId &&
+                    local.createdAt == remoteNote.createdAt &&
+                    local.content == remoteNote.content
             }
             if (match == null) {
                 dao.insertNote(
@@ -186,6 +221,7 @@ class NotesRepository(private val dao: NotesDao) {
                         projectId = targetProjectId,
                         title = remoteNote.title,
                         content = remoteNote.content,
+                        reminderAt = remoteNote.reminderAt,
                         createdAt = remoteNote.createdAt,
                         updatedAt = remoteNote.updatedAt,
                     )
@@ -195,7 +231,9 @@ class NotesRepository(private val dao: NotesDao) {
             } else if (remoteNote.updatedAt > match.updatedAt) {
                 dao.updateNote(
                     match.copy(
+                        title = remoteNote.title,
                         content = remoteNote.content,
+                        reminderAt = remoteNote.reminderAt,
                         updatedAt = remoteNote.updatedAt,
                     )
                 )

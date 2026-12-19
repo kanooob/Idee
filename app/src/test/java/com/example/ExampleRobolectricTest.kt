@@ -232,4 +232,62 @@ class ExampleRobolectricTest {
         vm.redo()
         assertEquals("Bonjour****", vm.uiState.value.content.text)
     }
+
+    @Test
+    fun `project custom image and note rename and reminder persist in backup merge`() = runTest {
+        val proj = repository.createProject("Voyage")
+        repository.updateProjectImage(proj.id, "AQIDBA==")
+        val note = repository.saveNote(null, proj.id, "Ancien titre", "Contenu rappel")
+        val targetReminder = System.currentTimeMillis() + 3_600_000L
+
+        repository.renameNote(note.id, "Nouveau titre")
+        repository.updateNoteReminder(note.id, targetReminder)
+
+        val json = JsonBackupSerializer.toJsonString(
+            pseudo = "Galaxie",
+            appVersion = "1.4.0",
+            projects = repository.getAllProjectsSnapshot(),
+            notes = repository.getAllNotesSnapshot(),
+        )
+        val parsed = JsonBackupSerializer.fromJsonString(json)
+        assertEquals("AQIDBA==", parsed.projects.first().imageBase64)
+        assertEquals("Nouveau titre", parsed.notes.first().title)
+        assertEquals(targetReminder, parsed.notes.first().reminderAt)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val freshDb = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val freshRepo = NotesRepository(freshDb.notesDao())
+            freshRepo.mergeBackup(parsed.projects, parsed.notes)
+            val restoredProject = freshRepo.getAllProjectsSnapshot().first()
+            val restoredNote = freshRepo.getAllNotesSnapshot().first()
+            assertEquals("AQIDBA==", restoredProject.imageBase64)
+            assertEquals("Nouveau titre", restoredNote.title)
+            assertEquals(targetReminder, restoredNote.reminderAt)
+        } finally {
+            freshDb.close()
+        }
+    }
+
+    @Test
+    fun `reminder next occurrence picks today when future else tomorrow`() {
+        val base = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 18, 8, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val sameDay = com.example.notifications.NoteReminderScheduler.computeNextOccurrence(9, 30, base)
+        val sameDayCal = java.util.Calendar.getInstance().apply { timeInMillis = sameDay }
+        assertEquals(18, sameDayCal.get(java.util.Calendar.DAY_OF_MONTH))
+        assertEquals(9, sameDayCal.get(java.util.Calendar.HOUR_OF_DAY))
+        assertEquals(30, sameDayCal.get(java.util.Calendar.MINUTE))
+
+        val nextDay = com.example.notifications.NoteReminderScheduler.computeNextOccurrence(7, 15, base)
+        val nextDayCal = java.util.Calendar.getInstance().apply { timeInMillis = nextDay }
+        assertEquals(19, nextDayCal.get(java.util.Calendar.DAY_OF_MONTH))
+        assertEquals(7, nextDayCal.get(java.util.Calendar.HOUR_OF_DAY))
+        assertEquals(15, nextDayCal.get(java.util.Calendar.MINUTE))
+    }
 }

@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -15,12 +16,36 @@ private val Context.userPreferencesDataStore: DataStore<Preferences> by preferen
     name = "mes_idee_prefs",
 )
 
+enum class SyncFrequency(
+    val storageKey: String,
+    val intervalHours: Long?,
+) {
+    ON_NOTE_SAVE(storageKey = "on_note_save", intervalHours = null),
+    HOURLY(storageKey = "hourly", intervalHours = 1L),
+    EVERY_6_HOURS(storageKey = "every_6_hours", intervalHours = 6L),
+    DAILY(storageKey = "daily", intervalHours = 24L);
+
+    val intervalMillis: Long?
+        get() = intervalHours?.let { it * 60L * 60L * 1000L }
+
+    companion object {
+        fun fromStorageKey(key: String?): SyncFrequency =
+            entries.firstOrNull { it.storageKey == key } ?: ON_NOTE_SAVE
+    }
+}
+
 data class UserPreferences(
     val onboardingCompleted: Boolean = false,
     val pseudo: String = "",
     val nostrEnabled: Boolean = false,
     val nostrPrivKeyHex: String = "",
     val lastNostrSyncAt: Long = 0L,
+    val syncFrequency: SyncFrequency = SyncFrequency.ON_NOTE_SAVE,
+    val nostrCustomRelay: String = "",
+    val dismissedUpdateVersion: String = "",
+    val autoUpdateEnabled: Boolean = true,
+    val reminderHour: Int = 9,
+    val reminderMinute: Int = 0,
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -31,6 +56,12 @@ class UserPreferencesRepository(private val context: Context) {
         val NOSTR_ENABLED = booleanPreferencesKey("nostr_enabled")
         val NOSTR_PRIV_KEY_HEX = stringPreferencesKey("nostr_priv_key_hex")
         val LAST_NOSTR_SYNC_AT = longPreferencesKey("last_nostr_sync_at")
+        val SYNC_FREQUENCY = stringPreferencesKey("nostr_sync_frequency")
+        val NOSTR_CUSTOM_RELAY = stringPreferencesKey("nostr_custom_relay")
+        val DISMISSED_UPDATE_VERSION = stringPreferencesKey("dismissed_update_version")
+        val AUTO_UPDATE_ENABLED = booleanPreferencesKey("auto_update_enabled")
+        val REMINDER_HOUR = intPreferencesKey("reminder_hour")
+        val REMINDER_MINUTE = intPreferencesKey("reminder_minute")
     }
 
     val preferences: Flow<UserPreferences> = context.userPreferencesDataStore.data.map { prefs ->
@@ -40,6 +71,12 @@ class UserPreferencesRepository(private val context: Context) {
             nostrEnabled = prefs[Keys.NOSTR_ENABLED] ?: false,
             nostrPrivKeyHex = prefs[Keys.NOSTR_PRIV_KEY_HEX] ?: "",
             lastNostrSyncAt = prefs[Keys.LAST_NOSTR_SYNC_AT] ?: 0L,
+            syncFrequency = SyncFrequency.fromStorageKey(prefs[Keys.SYNC_FREQUENCY]),
+            nostrCustomRelay = prefs[Keys.NOSTR_CUSTOM_RELAY] ?: "",
+            dismissedUpdateVersion = prefs[Keys.DISMISSED_UPDATE_VERSION] ?: "",
+            autoUpdateEnabled = prefs[Keys.AUTO_UPDATE_ENABLED] ?: true,
+            reminderHour = (prefs[Keys.REMINDER_HOUR] ?: 9).coerceIn(0, 23),
+            reminderMinute = (prefs[Keys.REMINDER_MINUTE] ?: 0).coerceIn(0, 59),
         )
     }
 
@@ -76,6 +113,37 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updateLastNostrSync(timestamp: Long = System.currentTimeMillis()) {
         context.userPreferencesDataStore.edit { prefs ->
             prefs[Keys.LAST_NOSTR_SYNC_AT] = timestamp
+        }
+    }
+
+    suspend fun updateSyncFrequency(frequency: SyncFrequency) {
+        context.userPreferencesDataStore.edit { prefs ->
+            prefs[Keys.SYNC_FREQUENCY] = frequency.storageKey
+        }
+    }
+
+    suspend fun updateCustomRelay(relayUrl: String) {
+        context.userPreferencesDataStore.edit { prefs ->
+            prefs[Keys.NOSTR_CUSTOM_RELAY] = relayUrl.trim()
+        }
+    }
+
+    suspend fun setDismissedUpdateVersion(version: String) {
+        context.userPreferencesDataStore.edit { prefs ->
+            prefs[Keys.DISMISSED_UPDATE_VERSION] = version.trim()
+        }
+    }
+
+    suspend fun setAutoUpdateEnabled(enabled: Boolean) {
+        context.userPreferencesDataStore.edit { prefs ->
+            prefs[Keys.AUTO_UPDATE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun updateReminderTime(hour: Int, minute: Int) {
+        context.userPreferencesDataStore.edit { prefs ->
+            prefs[Keys.REMINDER_HOUR] = hour.coerceIn(0, 23)
+            prefs[Keys.REMINDER_MINUTE] = minute.coerceIn(0, 59)
         }
     }
 }

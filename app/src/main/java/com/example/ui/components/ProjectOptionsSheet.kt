@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,6 +23,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.AlertDialog
@@ -39,20 +45,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import kotlinx.coroutines.launch
 
 data class ProjectEditTarget(
     val id: Long,
     val name: String,
     val iconKey: String,
+    val imageBase64: String,
     val isDefaultOther: Boolean,
 )
 
@@ -63,13 +73,37 @@ fun ProjectOptionsSheet(
     onDismiss: () -> Unit,
     onRename: (newName: String, onError: (String) -> Unit) -> Unit,
     onSelectIcon: (String) -> Unit,
+    onUpdateImage: (String) -> Unit,
     onDeleteConfirmed: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var nameInput by remember(project.id, project.name) { mutableStateOf(project.name) }
     var nameError by remember { mutableStateOf<String?>(null) }
     var selectedIconKey by remember(project.id, project.iconKey) { mutableStateOf(project.iconKey) }
+    var selectedImageBase64 by remember(project.id, project.imageBase64) { mutableStateOf(project.imageBase64) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    val pickPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val encoded = ProjectImageHelper.encodeUriToBase64(context, uri)
+                if (encoded != null) {
+                    selectedImageBase64 = encoded
+                    onUpdateImage(encoded)
+                } else {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.project_image_error),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -88,20 +122,14 @@ fun ProjectOptionsSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = ProjectIcons.resolve(selectedIconKey, project.isDefaultOther),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
+                ProjectAvatar(
+                    iconKey = selectedIconKey,
+                    imageBase64 = selectedImageBase64,
+                    isDefaultOther = project.isDefaultOther,
+                    size = 48.dp,
+                    cornerRadius = 14.dp,
+                    iconSize = 24.dp,
+                )
                 Text(
                     text = stringResource(R.string.project_options_title),
                     style = MaterialTheme.typography.headlineSmall,
@@ -109,7 +137,6 @@ fun ProjectOptionsSheet(
                 )
             }
 
-            // Rename project
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
@@ -154,7 +181,63 @@ fun ProjectOptionsSheet(
                 }
             }
 
-            // Change icon
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = stringResource(R.string.project_options_image_label),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            pickPhotoLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("project_pick_image_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AddPhotoAlternate,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            if (selectedImageBase64.isBlank()) {
+                                stringResource(R.string.project_options_pick_image)
+                            } else {
+                                stringResource(R.string.project_options_change_image)
+                            },
+                        )
+                    }
+                    if (selectedImageBase64.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                selectedImageBase64 = ""
+                                onUpdateImage("")
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("project_remove_image_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = stringResource(R.string.project_options_remove_image),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = stringResource(R.string.project_options_icon_label),
@@ -168,7 +251,7 @@ fun ProjectOptionsSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     ProjectIcons.options.forEach { option ->
-                        val isSelected = selectedIconKey == option.key
+                        val isSelected = selectedImageBase64.isBlank() && selectedIconKey == option.key
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = if (isSelected) {
@@ -189,7 +272,9 @@ fun ProjectOptionsSheet(
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable {
                                     selectedIconKey = option.key
+                                    selectedImageBase64 = ""
                                     onSelectIcon(option.key)
+                                    onUpdateImage("")
                                 }
                                 .testTag("project_icon_option_${option.key.ifEmpty { "default" }}"),
                         ) {
@@ -212,7 +297,6 @@ fun ProjectOptionsSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // Delete project
             OutlinedButton(
                 onClick = { showDeleteConfirm = true },
                 shape = RoundedCornerShape(14.dp),

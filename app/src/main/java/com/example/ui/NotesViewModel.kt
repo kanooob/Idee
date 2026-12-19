@@ -9,10 +9,14 @@ import com.example.data.NoteEntity
 import com.example.data.NotesRepository
 import com.example.data.ProjectEntity
 import com.example.data.ProjectWithCount
+import com.example.data.SyncFrequency
 import com.example.data.UserPreferences
 import com.example.data.UserPreferencesRepository
 import com.example.nostr.NostrCrypto
 import com.example.nostr.NostrSyncClient
+import com.example.nostr.RelayHealth
+import com.example.update.GitHubUpdateChecker
+import com.example.update.UpdateCheckResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -27,12 +31,26 @@ data class NostrStatusUi(
     val isSyncing: Boolean = false,
     val lastMessage: String? = null,
     val isError: Boolean = false,
+    val isCheckingRelays: Boolean = false,
+    val relayHealth: List<RelayHealth> = emptyList(),
+)
+
+data class UpdateStatusUi(
+    val isChecking: Boolean = false,
+    val result: UpdateCheckResult? = null,
+)
+
+data class GeneratedNostrAccount(
+    val privKeyHex: String,
+    val nsec: String,
+    val npub: String,
 )
 
 class NotesViewModel(
     private val repository: NotesRepository,
     private val prefsRepository: UserPreferencesRepository,
     private val nostrClient: NostrSyncClient = NostrSyncClient(),
+    private val updateChecker: GitHubUpdateChecker = GitHubUpdateChecker(),
 ) : ViewModel() {
 
     val projectsWithCount: StateFlow<List<ProjectWithCount>> =
@@ -59,9 +77,25 @@ class NotesViewModel(
     private val _nostrStatus = MutableStateFlow(NostrStatusUi())
     val nostrStatus: StateFlow<NostrStatusUi> = _nostrStatus.asStateFlow()
 
+    private val _updateStatus = MutableStateFlow(UpdateStatusUi())
+    val updateStatus: StateFlow<UpdateStatusUi> = _updateStatus.asStateFlow()
+
     init {
         viewModelScope.launch {
             repository.ensureOtherProject()
+            val prefs = prefsRepository.preferences.first()
+            if (prefs.onboardingCompleted) {
+                if (prefs.autoUpdateEnabled) {
+                    checkForAppUpdate(silent = true)
+                }
+                val intervalMs = prefs.syncFrequency.intervalMillis
+                if (prefs.nostrEnabled && intervalMs != null) {
+                    val elapsed = System.currentTimeMillis() - prefs.lastNostrSyncAt
+                    if (elapsed >= intervalMs) {
+                        syncToNostrNow(silent = true)
+                    }
+                }
+            }
         }
     }
 
@@ -70,38 +104,88 @@ class NotesViewModel(
     fun observeNotesForProject(projectId: Long): Flow<List<NoteEntity>> =
         repository.observeNotesForProject(projectId)
 
-    suspend fun completeOnboarding(
+    fun generateNewAccountKey(): GeneratedNostrAccount {
+        val privBytes = NostrCrypto.generatePrivateKey()
+        val privHex = NostrCrypto.toHex(privBytes)
+        val nsec = NostrCrypto.encodeNsec(privBytes)
+        val npub = NostrCrypto.encodeNpub(NostrCrypto.derivePublicKeyXOnly(privBytes))
+        return GeneratedNostrAccount(
+            privKeyHex = privHex,
+            nsec = nsec,
+            npub = npub,
+        )
+    }
+
+    suspend fun finalizeCreatedCloudAccount(
         pseudo: String,
-        nostrEnabled: Boolean,
-        customKeyInput: String?,
-    ): Result<String?> {
+        privKeyHex: String,
+    ) {
+        val cleanPseudo = pseudo.trim().ifBlank { "Mes Idée" }
+        prefsRepository.completeOnboarding(
+            pseudo = cleanPseudo,
+            nostrEnabled = true,
+            nostrPrivKeyHex = privKeyHex,
+        )
+    }
+
+    suspend fun completeLocalOnboarding(pseudo: String): Result<Unit> {
         val cleanPseudo = pseudo.trim()
         if (cleanPseudo.isEmpty()) {
             return Result.failure(IllegalArgumentException("Pseudo requis"))
         }
+        prefsRepository.completeOnboarding(
+            pseudo = cleanPseudo,
+            nostrEnabled = false,
+            nostrPrivKeyHex = "",
+        )
+        return Result.success(Unit)
+    }
 
-        val privKeyHex: String
-        val nsecToSave: String?
-        if (nostrEnabled) {
-            val keyBytes = if (!customKeyInput.isNullOrBlank()) {
-                NostrCrypto.parsePrivateKeyInput(customKeyInput)
-                    ?: return Result.failure(IllegalArgumentException("Clé Nostr invalide"))
-            } else {
-                NostrCrypto.generatePrivateKey()
+    /**
+     * Connects an existing Nostr account (from Password Manager or manual entry),
+     * pulls the latest encrypted backup from high-availability relays if available,
+     * and marks onboarding completed.
+     */
+    suspend fun signInWithNostrKey(
+        pseudoInput: String,
+        rawKeyInput: String,
+    ): Result<String> {
+        val keyBytes = NostrCrypto.parsePrivateKeyInput(rawKeyInput)
+            ?: return Result.failure(IllegalArgumentException("Clé Nostr invalide"))
+        val privHex = NostrCrypto.toHex(keyBytes)
+        val prefs = prefsRepository.preferences.first()
+        val relays = NostrSyncClient.buildRelayList(prefs.nostrCustomRelay)
+
+        var restoredPseudo = pseudoInput.trim()
+        val statusSummary: String
+        val restoreResult = nostrClient.fetchLatestBackup(keyBytes, relays)
+        val payload = restoreResult.payloadJson
+        if (restoreResult.success && payload != null) {
+            statusSummary = try {
+                val snapshot = JsonBackupSerializer.fromJsonString(payload)
+                val count = repository.mergeBackup(snapshot.projects, snapshot.notes)
+                if (restoredPseudo.isBlank() && snapshot.pseudo.isNotBlank()) {
+                    restoredPseudo = snapshot.pseudo.trim()
+                }
+                prefsRepository.updateLastNostrSync()
+                if (count > 0) {
+                    "Connecté : $count note(s) restaurée(s) depuis Nostr"
+                } else {
+                    "Connecté au cloud Nostr"
+                }
+            } catch (_: Exception) {
+                "Connecté (sauvegarde distante illisible)"
             }
-            privKeyHex = NostrCrypto.toHex(keyBytes)
-            nsecToSave = NostrCrypto.encodeNsec(keyBytes)
         } else {
-            privKeyHex = ""
-            nsecToSave = null
+            statusSummary = "Connecté au cloud Nostr (aucune sauvegarde distante trouvée)"
         }
 
         prefsRepository.completeOnboarding(
-            pseudo = cleanPseudo,
-            nostrEnabled = nostrEnabled,
-            nostrPrivKeyHex = privKeyHex,
+            pseudo = restoredPseudo.ifBlank { "Mes Idée" },
+            nostrEnabled = true,
+            nostrPrivKeyHex = privHex,
         )
-        return Result.success(nsecToSave)
+        return Result.success(statusSummary)
     }
 
     fun updatePseudo(newPseudo: String) {
@@ -131,6 +215,39 @@ class NotesViewModel(
         val nsec = NostrCrypto.encodeNsec(keyBytes)
         prefsRepository.setNostrConfig(enabled = enableCloud, privKeyHex = hex)
         return Result.success(nsec)
+    }
+
+    fun updateSyncFrequency(frequency: SyncFrequency) {
+        viewModelScope.launch {
+            prefsRepository.updateSyncFrequency(frequency)
+        }
+    }
+
+    suspend fun updateCustomRelay(rawUrl: String): Result<String> {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) {
+            prefsRepository.updateCustomRelay("")
+            return Result.success("")
+        }
+        val clean = NostrSyncClient.sanitizeRelayUrl(trimmed)
+            ?: return Result.failure(IllegalArgumentException("URL invalide (attendu wss://relais.exemple.com)"))
+        prefsRepository.updateCustomRelay(clean)
+        return Result.success(clean)
+    }
+
+    fun checkRelaysHealth() {
+        viewModelScope.launch {
+            val prefs = prefsRepository.preferences.first()
+            val relays = NostrSyncClient.buildRelayList(prefs.nostrCustomRelay)
+            _nostrStatus.update { it.copy(isCheckingRelays = true) }
+            val health = nostrClient.checkRelayAvailability(relays)
+            _nostrStatus.update {
+                it.copy(
+                    isCheckingRelays = false,
+                    relayHealth = health,
+                )
+            }
+        }
     }
 
     suspend fun buildJsonExport(): String {
@@ -166,13 +283,72 @@ class NotesViewModel(
     fun updateProjectIcon(projectId: Long, iconKey: String) {
         viewModelScope.launch {
             repository.updateProjectIcon(projectId, iconKey)
+            onNoteSaved()
+        }
+    }
+
+    fun updateProjectImage(projectId: Long, imageBase64: String) {
+        viewModelScope.launch {
+            repository.updateProjectImage(projectId, imageBase64)
+            onNoteSaved()
+        }
+    }
+
+    fun renameNote(noteId: Long, newTitle: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.renameNote(noteId, newTitle)
+            onNoteSaved()
+            onDone()
+        }
+    }
+
+    fun updateNoteReminder(noteId: Long, reminderAt: Long?, onDone: (NoteEntity?) -> Unit = {}) {
+        viewModelScope.launch {
+            val updated = repository.updateNoteReminder(noteId, reminderAt)
+            onNoteSaved()
+            onDone(updated)
+        }
+    }
+
+    fun deleteNote(noteId: Long, onDeleted: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.deleteNote(noteId)
+            onNoteSaved()
+            onDeleted()
         }
     }
 
     fun deleteProject(projectId: Long, onDeleted: () -> Unit = {}) {
         viewModelScope.launch {
             repository.deleteProject(projectId)
+            onNoteSaved()
             onDeleted()
+        }
+    }
+
+    fun setAutoUpdateEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setAutoUpdateEnabled(enabled)
+            if (enabled) {
+                checkForAppUpdate(silent = true)
+            }
+        }
+    }
+
+    fun updateReminderTime(hour: Int, minute: Int) {
+        viewModelScope.launch {
+            prefsRepository.updateReminderTime(hour, minute)
+        }
+    }
+
+    suspend fun getNotesWithReminder(): List<NoteEntity> = repository.getNotesWithReminder()
+
+    fun onNoteSaved() {
+        viewModelScope.launch {
+            val prefs = prefsRepository.preferences.first()
+            if (prefs.nostrEnabled && prefs.syncFrequency == SyncFrequency.ON_NOTE_SAVE) {
+                syncToNostrNow(silent = true)
+            }
         }
     }
 
@@ -195,7 +371,8 @@ class NotesViewModel(
 
             _nostrStatus.update { it.copy(isSyncing = true, lastMessage = null, isError = false) }
             val json = buildJsonExport()
-            val result = nostrClient.publishBackup(json, privBytes)
+            val relays = NostrSyncClient.buildRelayList(prefs.nostrCustomRelay)
+            val result = nostrClient.publishBackup(json, privBytes, relays)
             if (result.success) {
                 prefsRepository.updateLastNostrSync()
             }
@@ -225,7 +402,8 @@ class NotesViewModel(
             }
 
             _nostrStatus.update { it.copy(isSyncing = true, lastMessage = null, isError = false) }
-            val result = nostrClient.fetchLatestBackup(privBytes)
+            val relays = NostrSyncClient.buildRelayList(prefs.nostrCustomRelay)
+            val result = nostrClient.fetchLatestBackup(privBytes, relays)
             val payload = result.payloadJson
             if (!result.success || payload == null) {
                 _nostrStatus.update {
@@ -252,7 +430,7 @@ class NotesViewModel(
                         isError = false,
                     )
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 _nostrStatus.update {
                     it.copy(
                         isSyncing = false,
@@ -266,6 +444,31 @@ class NotesViewModel(
 
     fun clearNostrStatusMessage() {
         _nostrStatus.update { it.copy(lastMessage = null, isError = false) }
+    }
+
+    fun checkForAppUpdate(silent: Boolean = false) {
+        viewModelScope.launch {
+            if (!silent) {
+                _updateStatus.update { it.copy(isChecking = true) }
+            }
+            val result = updateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
+            _updateStatus.update {
+                it.copy(
+                    isChecking = false,
+                    result = if (silent && result !is UpdateCheckResult.UpdateAvailable) {
+                        it.result
+                    } else {
+                        result
+                    },
+                )
+            }
+        }
+    }
+
+    fun dismissUpdateBanner(version: String) {
+        viewModelScope.launch {
+            prefsRepository.setDismissedUpdateVersion(version)
+        }
     }
 
     companion object {

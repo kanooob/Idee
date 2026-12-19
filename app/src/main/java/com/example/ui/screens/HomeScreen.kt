@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
@@ -38,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,8 +57,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.ProjectWithCount
+import com.example.ui.components.ProjectAvatar
 import com.example.ui.components.ProjectEditTarget
-import com.example.ui.components.ProjectIcons
 import com.example.ui.components.ProjectOptionsSheet
 import com.example.ui.formatRelativeDateTime
 
@@ -100,7 +102,11 @@ fun HomeScreen(
     onSettingsClick: () -> Unit,
     onRenameProject: (projectId: Long, newName: String, onResult: (Result<Unit>) -> Unit) -> Unit,
     onUpdateProjectIcon: (projectId: Long, iconKey: String) -> Unit,
+    onUpdateProjectImage: (projectId: Long, imageBase64: String) -> Unit,
     onDeleteProject: (projectId: Long) -> Unit,
+    availableUpdateVersion: String? = null,
+    onOpenUpdateClick: () -> Unit = {},
+    onDismissUpdateClick: () -> Unit = {},
 ) {
     val greeting = remember(pseudo) { pickRandomGreeting(pseudo) }
     val haptics = LocalHapticFeedback.current
@@ -204,6 +210,62 @@ fun HomeScreen(
                     }
                 }
 
+                if (!availableUpdateVersion.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 10.dp)
+                            .testTag("home_update_banner"),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.SystemUpdate,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = stringResource(
+                                    R.string.home_update_banner_title,
+                                    availableUpdateVersion,
+                                ),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = onDismissUpdateClick,
+                                modifier = Modifier.testTag("home_update_dismiss_button"),
+                            ) {
+                                Text(stringResource(R.string.home_update_banner_later))
+                            }
+                            TextButton(
+                                onClick = onOpenUpdateClick,
+                                modifier = Modifier.testTag("home_update_open_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.home_update_banner_action),
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (projects.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -274,6 +336,7 @@ fun HomeScreen(
                 id = activeTarget.id,
                 name = activeTarget.name,
                 iconKey = activeTarget.iconKey,
+                imageBase64 = activeTarget.imageBase64,
                 isDefaultOther = activeTarget.isDefaultOther,
             ),
             onDismiss = { editingProject = null },
@@ -288,6 +351,9 @@ fun HomeScreen(
             },
             onSelectIcon = { iconKey ->
                 onUpdateProjectIcon(activeTarget.id, iconKey)
+            },
+            onUpdateImage = { imageBase64 ->
+                onUpdateProjectImage(activeTarget.id, imageBase64)
             },
             onDeleteConfirmed = {
                 editingProject = null
@@ -330,30 +396,14 @@ private fun ProjectListItem(
                 .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(
-                        if (project.isDefaultOther && project.iconKey.isBlank()) {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.primaryContainer
-                        }
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = ProjectIcons.resolve(project.iconKey, project.isDefaultOther),
-                    contentDescription = null,
-                    tint = if (project.isDefaultOther && project.iconKey.isBlank()) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    },
-                    modifier = Modifier.size(24.dp),
-                )
-            }
+            ProjectAvatar(
+                iconKey = project.iconKey,
+                imageBase64 = project.imageBase64,
+                isDefaultOther = project.isDefaultOther,
+                size = 46.dp,
+                cornerRadius = 14.dp,
+                iconSize = 24.dp,
+            )
 
             Spacer(modifier = Modifier.width(16.dp))
 

@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.Flow
 interface NotesDao {
     @Query(
         """
-        SELECT p.id, p.name, p.iconKey, p.isDefaultOther, p.createdAt, p.updatedAt, COUNT(n.id) AS noteCount
+        SELECT p.id, p.name, p.iconKey, p.imageBase64, p.isDefaultOther, p.createdAt, p.updatedAt, COUNT(n.id) AS noteCount
         FROM projects p
         LEFT JOIN notes n ON p.id = n.projectId
         GROUP BY p.id
@@ -47,6 +47,9 @@ interface NotesDao {
     @Query("UPDATE projects SET iconKey = :iconKey, updatedAt = :timestamp WHERE id = :projectId")
     suspend fun updateProjectIcon(projectId: Long, iconKey: String, timestamp: Long)
 
+    @Query("UPDATE projects SET imageBase64 = :imageBase64, updatedAt = :timestamp WHERE id = :projectId")
+    suspend fun updateProjectImage(projectId: Long, imageBase64: String, timestamp: Long)
+
     @Query("DELETE FROM projects WHERE id = :projectId")
     suspend fun deleteProjectById(projectId: Long)
 
@@ -55,6 +58,15 @@ interface NotesDao {
 
     @Query("SELECT * FROM notes WHERE id = :noteId LIMIT 1")
     suspend fun getNoteById(noteId: Long): NoteEntity?
+
+    @Query("SELECT * FROM notes WHERE reminderAt IS NOT NULL")
+    suspend fun getNotesWithReminder(): List<NoteEntity>
+
+    @Query("UPDATE notes SET title = :newTitle, updatedAt = :timestamp WHERE id = :noteId")
+    suspend fun renameNote(noteId: Long, newTitle: String, timestamp: Long)
+
+    @Query("UPDATE notes SET reminderAt = :reminderAt, updatedAt = :timestamp WHERE id = :noteId")
+    suspend fun updateNoteReminder(noteId: Long, reminderAt: Long?, timestamp: Long)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNote(note: NoteEntity): Long

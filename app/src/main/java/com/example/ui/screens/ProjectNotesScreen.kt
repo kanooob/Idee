@@ -1,8 +1,8 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -43,6 +44,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -51,8 +54,9 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.NoteEntity
 import com.example.data.ProjectEntity
+import com.example.ui.components.NoteOptionsSheet
+import com.example.ui.components.ProjectAvatar
 import com.example.ui.components.ProjectEditTarget
-import com.example.ui.components.ProjectIcons
 import com.example.ui.components.ProjectOptionsSheet
 import com.example.ui.formatRelativeDateTime
 import com.example.ui.markdown.markdownExcerpt
@@ -61,12 +65,19 @@ import com.example.ui.markdown.markdownExcerpt
 fun ProjectNotesScreen(
     project: ProjectEntity?,
     notes: List<NoteEntity>,
+    reminderHour: Int,
+    reminderMinute: Int,
     onBackClick: () -> Unit,
     onNoteClick: (Long) -> Unit,
     onNewNoteClick: () -> Unit,
     onRenameProject: (projectId: Long, newName: String, onResult: (Result<Unit>) -> Unit) -> Unit,
     onUpdateProjectIcon: (projectId: Long, iconKey: String) -> Unit,
+    onUpdateProjectImage: (projectId: Long, imageBase64: String) -> Unit,
     onDeleteProject: (projectId: Long) -> Unit,
+    onRenameNote: (noteId: Long, newTitle: String) -> Unit,
+    onScheduleNoteReminder: (note: NoteEntity, triggerAtMillis: Long) -> Unit,
+    onCancelNoteReminder: (noteId: Long) -> Unit,
+    onDeleteNote: (noteId: Long) -> Unit,
 ) {
     val countLabel = when (notes.size) {
         0 -> stringResource(R.string.project_notes_count_zero)
@@ -74,6 +85,8 @@ fun ProjectNotesScreen(
         else -> stringResource(R.string.project_notes_count_many, notes.size)
     }
     var showProjectOptions by remember { mutableStateOf(false) }
+    var selectedNoteForOptions by remember { mutableStateOf<NoteEntity?>(null) }
+    val haptics = LocalHapticFeedback.current
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -103,7 +116,6 @@ fun ProjectNotesScreen(
                 .padding(innerPadding)
                 .statusBarsPadding(),
         ) {
-            // Clean One UI-style top bar with project icon & edit pencil
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -125,30 +137,14 @@ fun ProjectNotesScreen(
                 Spacer(modifier = Modifier.width(4.dp))
 
                 if (project != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (project.isDefaultOther && project.iconKey.isBlank()) {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                }
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = ProjectIcons.resolve(project.iconKey, project.isDefaultOther),
-                            contentDescription = null,
-                            tint = if (project.isDefaultOther && project.iconKey.isBlank()) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+                    ProjectAvatar(
+                        iconKey = project.iconKey,
+                        imageBase64 = project.imageBase64,
+                        isDefaultOther = project.isDefaultOther,
+                        size = 38.dp,
+                        cornerRadius = 11.dp,
+                        iconSize = 20.dp,
+                    )
                     Spacer(modifier = Modifier.width(10.dp))
                 }
 
@@ -233,6 +229,10 @@ fun ProjectNotesScreen(
                         NoteFrameCard(
                             note = note,
                             onClick = { onNoteClick(note.id) },
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                selectedNoteForOptions = note
+                            },
                         )
                     }
                 }
@@ -246,6 +246,7 @@ fun ProjectNotesScreen(
                 id = project.id,
                 name = project.name,
                 iconKey = project.iconKey,
+                imageBase64 = project.imageBase64,
                 isDefaultOther = project.isDefaultOther,
             ),
             onDismiss = { showProjectOptions = false },
@@ -261,21 +262,59 @@ fun ProjectNotesScreen(
             onSelectIcon = { iconKey ->
                 onUpdateProjectIcon(project.id, iconKey)
             },
+            onUpdateImage = { imageBase64 ->
+                onUpdateProjectImage(project.id, imageBase64)
+            },
             onDeleteConfirmed = {
                 showProjectOptions = false
                 onDeleteProject(project.id)
             },
         )
     }
+
+    val activeNote = selectedNoteForOptions?.let { target ->
+        notes.firstOrNull { it.id == target.id } ?: target
+    }
+    if (activeNote != null) {
+        NoteOptionsSheet(
+            note = activeNote,
+            reminderHour = reminderHour,
+            reminderMinute = reminderMinute,
+            onDismiss = { selectedNoteForOptions = null },
+            onOpen = {
+                selectedNoteForOptions = null
+                onNoteClick(activeNote.id)
+            },
+            onRename = { newTitle ->
+                selectedNoteForOptions = null
+                onRenameNote(activeNote.id, newTitle)
+            },
+            onScheduleReminder = { triggerAt ->
+                selectedNoteForOptions = null
+                onScheduleNoteReminder(activeNote, triggerAt)
+            },
+            onCancelReminder = {
+                selectedNoteForOptions = null
+                onCancelNoteReminder(activeNote.id)
+            },
+            onDelete = {
+                selectedNoteForOptions = null
+                onDeleteNote(activeNote.id)
+            },
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NoteFrameCard(
     note: NoteEntity,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     val excerpt = remember(note.content) { markdownExcerpt(note.content, maxLines = 6) }
     val hasTitle = note.title.isNotBlank()
+    val hasActiveReminder = note.reminderAt != null && note.reminderAt > System.currentTimeMillis()
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -285,7 +324,10 @@ private fun NoteFrameCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
             .testTag("note_frame_${note.id}"),
     ) {
         Column(
@@ -314,6 +356,33 @@ private fun NoteFrameCard(
                     maxLines = 6,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+
+            if (hasActiveReminder) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.NotificationsActive,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = formatRelativeDateTime(note.reminderAt),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(2.dp))

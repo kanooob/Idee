@@ -1,5 +1,7 @@
 package com.example
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -13,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -25,35 +28,82 @@ import androidx.navigation.navArgument
 import com.example.data.AppDatabase
 import com.example.data.NotesRepository
 import com.example.data.UserPreferencesRepository
+import com.example.nostr.NostrSyncScheduler
+import com.example.notifications.NoteReminderScheduler
 import com.example.ui.NoteEditorViewModel
 import com.example.ui.NotesViewModel
+import com.example.ui.formatRelativeDateTime
+import com.example.ui.screens.CloudSettingsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.NoteEditorScreen
 import com.example.ui.screens.ProjectNotesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.WelcomeScreen
 import com.example.ui.theme.MesIdeeTheme
+import com.example.update.GitHubUpdateChecker
+import com.example.update.UpdateCheckResult
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 const val ROUTE_HOME = "home"
 const val ROUTE_PROJECT = "project/{projectId}"
 const val ROUTE_EDITOR = "editor?noteId={noteId}&projectId={projectId}"
 const val ROUTE_SETTINGS = "settings"
+const val ROUTE_SETTINGS_CLOUD = "settings/cloud"
+
+data class NotificationOpenTarget(
+    val noteId: Long,
+    val projectId: Long,
+    val eventId: Long = System.nanoTime(),
+)
 
 class MainActivity : ComponentActivity() {
+    private val _pendingNotificationTarget = MutableStateFlow<NotificationOpenTarget?>(null)
+    private val pendingNotificationTarget: StateFlow<NotificationOpenTarget?> =
+        _pendingNotificationTarget.asStateFlow()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleNotificationIntent(intent)
         setContent {
             MesIdeeTheme {
-                MesIdeeApp()
+                MesIdeeApp(
+                    pendingNotificationTarget = pendingNotificationTarget,
+                    onConsumeNotificationTarget = { _pendingNotificationTarget.value = null },
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        if (intent == null) return
+        val noteId = intent.getLongExtra(NoteReminderScheduler.EXTRA_NOTE_ID, -1L)
+        val projectId = intent.getLongExtra(NoteReminderScheduler.EXTRA_PROJECT_ID, -1L)
+        if (noteId > 0L) {
+            _pendingNotificationTarget.value = NotificationOpenTarget(
+                noteId = noteId,
+                projectId = projectId,
+            )
+            intent.removeExtra(NoteReminderScheduler.EXTRA_NOTE_ID)
+            intent.removeExtra(NoteReminderScheduler.EXTRA_PROJECT_ID)
         }
     }
 }
 
 @Composable
-fun MesIdeeApp() {
+fun MesIdeeApp(
+    pendingNotificationTarget: StateFlow<NotificationOpenTarget?> = remember { MutableStateFlow(null) },
+    onConsumeNotificationTarget: () -> Unit = {},
+) {
     val context = LocalContext.current.applicationContext
     val repository = remember {
         NotesRepository(AppDatabase.getInstance(context).notesDao())
@@ -90,8 +140,36 @@ fun MesIdeeApp() {
 
     val navController = rememberNavController()
     val nostrStatus by notesViewModel.nostrStatus.collectAsStateWithLifecycle()
+    val updateStatus by notesViewModel.updateStatus.collectAsStateWithLifecycle()
+    val notificationTarget by pendingNotificationTarget.collectAsStateWithLifecycle()
     val toastContext = LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(prefs.nostrEnabled, prefs.syncFrequency) {
+        NostrSyncScheduler.applySchedule(
+            context = context,
+            nostrEnabled = prefs.nostrEnabled,
+            frequency = prefs.syncFrequency,
+        )
+    }
+
+    LaunchedEffect(prefs.lastNostrSyncAt) {
+        val reminderNotes = notesViewModel.getNotesWithReminder()
+        NoteReminderScheduler.syncAll(context, reminderNotes)
+    }
+
+    LaunchedEffect(notificationTarget) {
+        val target = notificationTarget ?: return@LaunchedEffect
+        val route = if (target.projectId > 0L) {
+            "editor?noteId=${target.noteId}&projectId=${target.projectId}"
+        } else {
+            "editor?noteId=${target.noteId}"
+        }
+        navController.navigate(route) {
+            launchSingleTop = true
+        }
+        onConsumeNotificationTarget()
+    }
 
     LaunchedEffect(nostrStatus.lastMessage) {
         val msg = nostrStatus.lastMessage
@@ -100,6 +178,9 @@ fun MesIdeeApp() {
             notesViewModel.clearNostrStatusMessage()
         }
     }
+
+    val availableUpdate = (updateStatus.result as? UpdateCheckResult.UpdateAvailable)
+        ?.takeIf { it.latestVersion != prefs.dismissedUpdateVersion }
 
     NavHost(
         navController = navController,
@@ -140,20 +221,61 @@ fun MesIdeeApp() {
                 onUpdateProjectIcon = { projectId, iconKey ->
                     notesViewModel.updateProjectIcon(projectId, iconKey)
                 },
-                onDeleteProject = { projectId ->
-                    notesViewModel.deleteProject(projectId) {
+                onUpdateProjectImage = { projectId, imageBase64 ->
+                    notesViewModel.updateProjectImage(projectId, imageBase64)
+                    if (imageBase64.isNotBlank()) {
                         Toast.makeText(
                             toastContext,
-                            toastContext.getString(R.string.project_deleted_toast),
+                            toastContext.getString(R.string.project_image_saved_toast),
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
+                },
+                onDeleteProject = { projectId ->
+                    scope.launch {
+                        val notesWithReminder = notesViewModel.getNotesWithReminder()
+                            .filter { it.projectId == projectId }
+                        notesWithReminder.forEach { NoteReminderScheduler.cancel(context, it.id) }
+                        notesViewModel.deleteProject(projectId) {
+                            Toast.makeText(
+                                toastContext,
+                                toastContext.getString(R.string.project_deleted_toast),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                },
+                availableUpdateVersion = availableUpdate?.latestVersion,
+                onOpenUpdateClick = {
+                    val safeUrl = availableUpdate?.releaseUrl
+                        ?.let { GitHubUpdateChecker.sanitizeGitHubUrl(it) }
+                        ?: GitHubUpdateChecker.REPO_RELEASES_URL
+                    try {
+                        toastContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)))
+                    } catch (_: Exception) {
+                        Toast.makeText(
+                            toastContext,
+                            "Impossible d'ouvrir le navigateur",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+                onDismissUpdateClick = {
+                    availableUpdate?.latestVersion?.let { notesViewModel.dismissUpdateBanner(it) }
                 },
             )
         }
 
         composable(route = ROUTE_SETTINGS) {
             SettingsScreen(
+                viewModel = notesViewModel,
+                onBackClick = { navController.popBackStack() },
+                onOpenCloudSettings = { navController.navigate(ROUTE_SETTINGS_CLOUD) },
+            )
+        }
+
+        composable(route = ROUTE_SETTINGS_CLOUD) {
+            CloudSettingsScreen(
                 viewModel = notesViewModel,
                 onBackClick = { navController.popBackStack() },
             )
@@ -176,6 +298,8 @@ fun MesIdeeApp() {
             ProjectNotesScreen(
                 project = project,
                 notes = notes,
+                reminderHour = prefs.reminderHour,
+                reminderMinute = prefs.reminderMinute,
                 onBackClick = { navController.popBackStack() },
                 onNoteClick = { noteId ->
                     navController.navigate("editor?noteId=$noteId&projectId=$projectId")
@@ -199,14 +323,76 @@ fun MesIdeeApp() {
                 onUpdateProjectIcon = { id, iconKey ->
                     notesViewModel.updateProjectIcon(id, iconKey)
                 },
-                onDeleteProject = { id ->
-                    notesViewModel.deleteProject(id) {
+                onUpdateProjectImage = { id, imageBase64 ->
+                    notesViewModel.updateProjectImage(id, imageBase64)
+                    if (imageBase64.isNotBlank()) {
                         Toast.makeText(
                             toastContext,
-                            toastContext.getString(R.string.project_deleted_toast),
+                            toastContext.getString(R.string.project_image_saved_toast),
                             Toast.LENGTH_SHORT,
                         ).show()
-                        navController.popBackStack()
+                    }
+                },
+                onDeleteProject = { id ->
+                    scope.launch {
+                        val notesWithReminder = notesViewModel.getNotesWithReminder()
+                            .filter { it.projectId == id }
+                        notesWithReminder.forEach { NoteReminderScheduler.cancel(context, it.id) }
+                        notesViewModel.deleteProject(id) {
+                            Toast.makeText(
+                                toastContext,
+                                toastContext.getString(R.string.project_deleted_toast),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            navController.popBackStack()
+                        }
+                    }
+                },
+                onRenameNote = { noteId, newTitle ->
+                    notesViewModel.renameNote(noteId, newTitle) {
+                        Toast.makeText(
+                            toastContext,
+                            toastContext.getString(R.string.note_renamed_toast),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+                onScheduleNoteReminder = { note, triggerAtMillis ->
+                    notesViewModel.updateNoteReminder(note.id, triggerAtMillis) {
+                        NoteReminderScheduler.schedule(
+                            context = context,
+                            noteId = note.id,
+                            projectId = note.projectId,
+                            triggerAtMillis = triggerAtMillis,
+                        )
+                        Toast.makeText(
+                            toastContext,
+                            toastContext.getString(
+                                R.string.note_reminder_scheduled_toast,
+                                formatRelativeDateTime(triggerAtMillis),
+                            ),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                },
+                onCancelNoteReminder = { noteId ->
+                    NoteReminderScheduler.cancel(context, noteId)
+                    notesViewModel.updateNoteReminder(noteId, null) {
+                        Toast.makeText(
+                            toastContext,
+                            toastContext.getString(R.string.note_reminder_cancelled_toast),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+                onDeleteNote = { noteId ->
+                    NoteReminderScheduler.cancel(context, noteId)
+                    notesViewModel.deleteNote(noteId) {
+                        Toast.makeText(
+                            toastContext,
+                            toastContext.getString(R.string.note_deleted_toast),
+                            Toast.LENGTH_SHORT,
+                        ).show()
                     }
                 },
             )
@@ -242,7 +428,7 @@ fun MesIdeeApp() {
             NoteEditorScreen(
                 viewModel = editorViewModel,
                 onNoteSaved = {
-                    notesViewModel.syncToNostrNow(silent = true)
+                    notesViewModel.onNoteSaved()
                 },
                 onNavigateBack = { navController.popBackStack() },
             )

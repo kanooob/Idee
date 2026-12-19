@@ -22,7 +22,7 @@ object JsonBackupSerializer {
         val root = JSONObject().apply {
             put("app", "Mes Idée")
             put("package", "fr.galaxie.idee")
-            put("schemaVersion", 1)
+            put("schemaVersion", 2)
             put("appVersion", appVersion)
             put("exportedAt", exportedAt)
             put("pseudo", pseudo)
@@ -34,6 +34,7 @@ object JsonBackupSerializer {
                         put("id", p.id)
                         put("name", p.name)
                         put("iconKey", p.iconKey)
+                        put("imageBase64", p.imageBase64)
                         put("isDefaultOther", p.isDefaultOther)
                         put("createdAt", p.createdAt)
                         put("updatedAt", p.updatedAt)
@@ -50,6 +51,9 @@ object JsonBackupSerializer {
                         put("projectId", n.projectId)
                         put("title", n.title)
                         put("content", n.content)
+                        if (n.reminderAt != null && n.reminderAt > 0L) {
+                            put("reminderAt", n.reminderAt)
+                        }
                         put("createdAt", n.createdAt)
                         put("updatedAt", n.updatedAt)
                     }
@@ -77,6 +81,7 @@ object JsonBackupSerializer {
                     id = obj.optLong("id", (i + 1).toLong()),
                     name = obj.getString("name"),
                     iconKey = obj.optString("iconKey", ""),
+                    imageBase64 = obj.optString("imageBase64", ""),
                     isDefaultOther = obj.optBoolean("isDefaultOther", false),
                     createdAt = obj.optLong("createdAt", exportedAt),
                     updatedAt = obj.optLong("updatedAt", exportedAt),
@@ -88,12 +93,18 @@ object JsonBackupSerializer {
         val notesArray = root.optJSONArray("notes") ?: JSONArray()
         for (i in 0 until notesArray.length()) {
             val obj = notesArray.getJSONObject(i)
+            val rawReminder = if (obj.has("reminderAt") && !obj.isNull("reminderAt")) {
+                obj.optLong("reminderAt", 0L).takeIf { it > 0L }
+            } else {
+                null
+            }
             notes.add(
                 NoteEntity(
                     id = obj.optLong("id", (i + 1).toLong()),
                     projectId = obj.optLong("projectId", 0L),
                     title = obj.optString("title", ""),
                     content = obj.optString("content", ""),
+                    reminderAt = rawReminder,
                     createdAt = obj.optLong("createdAt", exportedAt),
                     updatedAt = obj.optLong("updatedAt", exportedAt),
                 )

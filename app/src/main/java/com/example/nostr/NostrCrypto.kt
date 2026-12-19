@@ -274,31 +274,141 @@ object NostrCrypto {
         return hrp to bytes
     }
 
-    private fun deriveVaultAesKey(privKey32: ByteArray): SecretKeySpec {
-        val material = ("mes-idee-nostr-vault-v1:" + toHex(privKey32)).toByteArray(Charsets.UTF_8)
-        return SecretKeySpec(sha256(material), "AES")
+    private fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key, "HmacSHA256"))
+        return mac.doFinal(data)
     }
 
+    /**
+     * RFC 5869 HKDF-SHA256 key derivation producing a 32-byte AES-256 key
+     * unique to each backup salt and context info.
+     */
+    private fun hkdfSha256(ikm: ByteArray, salt: ByteArray, info: ByteArray): ByteArray {
+        val prk = hmacSha256(salt, ikm)
+        return try {
+            val t = hmacSha256(prk, info + byteArrayOf(0x01))
+            t.copyOf(32)
+        } finally {
+            prk.fill(0)
+        }
+    }
+
+    private fun deriveVaultAesKeyV1(privKey32: ByteArray): SecretKeySpec {
+        val material = ("mes-idee-nostr-vault-v1:" + toHex(privKey32)).toByteArray(Charsets.UTF_8)
+        val keyBytes = sha256(material)
+        return try {
+            SecretKeySpec(keyBytes, "AES")
+        } finally {
+            material.fill(0)
+            keyBytes.fill(0)
+        }
+    }
+
+    private fun deriveVaultAesKeyV2(privKey32: ByteArray, salt: ByteArray): SecretKeySpec {
+        val keyBytes = hkdfSha256(
+            ikm = privKey32,
+            salt = salt,
+            info = VAULT_V2_INFO,
+        )
+        return try {
+            SecretKeySpec(keyBytes, "AES")
+        } finally {
+            keyBytes.fill(0)
+        }
+    }
+
+    private fun gzipCompress(bytes: ByteArray): ByteArray {
+        val baos = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(baos).use { it.write(bytes) }
+        return baos.toByteArray()
+    }
+
+    private fun gzipDecompress(bytes: ByteArray): ByteArray {
+        java.util.zip.GZIPInputStream(java.io.ByteArrayInputStream(bytes)).use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(4096)
+            var read: Int
+            var total = 0
+            while (input.read(buffer).also { read = it } != -1) {
+                total += read
+                // Guard against zip-bomb payloads from untrusted relays (max 16 MB uncompressed)
+                require(total <= MAX_DECOMPRESSED_BYTES) { "Sauvegarde décompressée trop volumineuse" }
+                out.write(buffer, 0, read)
+            }
+            return out.toByteArray()
+        }
+    }
+
+    /**
+     * Encrypts backup JSON using:
+     * - GZIP compression
+     * - Random 32-byte salt + HKDF-SHA256 per-backup key derivation
+     * - Random 12-byte IV + AES-256-GCM (128-bit auth tag)
+     * - AAD binding header/version/salt to prevent ciphertext tampering
+     * - URL-safe Base64 (no '/' or '+' escaping pitfalls on Nostr relays)
+     */
     fun encryptBackupPayload(plainJson: String, privKey32: ByteArray): String {
-        val iv = ByteArray(12).also { secureRandom.nextBytes(it) }
+        val salt = ByteArray(VAULT_V2_SALT_BYTES).also { secureRandom.nextBytes(it) }
+        val iv = ByteArray(GCM_IV_BYTES).also { secureRandom.nextBytes(it) }
+        val keySpec = deriveVaultAesKeyV2(privKey32, salt)
+        val compressed = gzipCompress(plainJson.toByteArray(Charsets.UTF_8))
+
+        val aad = VAULT_V2_AAD_PREFIX + salt
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, deriveVaultAesKey(privKey32), GCMParameterSpec(128, iv))
-        val encrypted = cipher.doFinal(plainJson.toByteArray(Charsets.UTF_8))
-        val combined = ByteArray(iv.size + encrypted.size)
-        System.arraycopy(iv, 0, combined, 0, iv.size)
-        System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
-        return "v1:" + Base64.encodeToString(combined, Base64.NO_WRAP)
+        cipher.init(Cipher.ENCRYPT_MODE, keySpec, GCMParameterSpec(128, iv))
+        cipher.updateAAD(aad)
+        val encrypted = cipher.doFinal(compressed)
+
+        val combined = ByteArray(salt.size + iv.size + encrypted.size)
+        System.arraycopy(salt, 0, combined, 0, salt.size)
+        System.arraycopy(iv, 0, combined, salt.size, iv.size)
+        System.arraycopy(encrypted, 0, combined, salt.size + iv.size, encrypted.size)
+        return VAULT_V2_PREFIX + Base64.encodeToString(
+            combined,
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING,
+        )
     }
 
     fun decryptBackupPayload(encoded: String, privKey32: ByteArray): String {
-        val payload = encoded.removePrefix("v1:")
-        val combined = Base64.decode(payload, Base64.DEFAULT)
-        require(combined.size > 12) { "Charge utile chiffrée invalide" }
-        val iv = combined.copyOfRange(0, 12)
-        val ciphertext = combined.copyOfRange(12, combined.size)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, deriveVaultAesKey(privKey32), GCMParameterSpec(128, iv))
-        val plainBytes = cipher.doFinal(ciphertext)
-        return String(plainBytes, Charsets.UTF_8)
+        return when {
+            encoded.startsWith(VAULT_V2_PREFIX) -> {
+                val payload = encoded.removePrefix(VAULT_V2_PREFIX)
+                val combined = Base64.decode(payload, Base64.URL_SAFE or Base64.NO_PADDING)
+                require(combined.size > VAULT_V2_SALT_BYTES + GCM_IV_BYTES + 16) {
+                    "Charge utile chiffrée v2 invalide"
+                }
+                val salt = combined.copyOfRange(0, VAULT_V2_SALT_BYTES)
+                val iv = combined.copyOfRange(VAULT_V2_SALT_BYTES, VAULT_V2_SALT_BYTES + GCM_IV_BYTES)
+                val ciphertext = combined.copyOfRange(VAULT_V2_SALT_BYTES + GCM_IV_BYTES, combined.size)
+                val keySpec = deriveVaultAesKeyV2(privKey32, salt)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, keySpec, GCMParameterSpec(128, iv))
+                cipher.updateAAD(VAULT_V2_AAD_PREFIX + salt)
+                val compressed = cipher.doFinal(ciphertext)
+                val plainBytes = gzipDecompress(compressed)
+                String(plainBytes, Charsets.UTF_8)
+            }
+            encoded.startsWith(VAULT_V1_PREFIX) -> {
+                val payload = encoded.removePrefix(VAULT_V1_PREFIX)
+                val combined = Base64.decode(payload, Base64.DEFAULT)
+                require(combined.size > GCM_IV_BYTES) { "Charge utile chiffrée v1 invalide" }
+                val iv = combined.copyOfRange(0, GCM_IV_BYTES)
+                val ciphertext = combined.copyOfRange(GCM_IV_BYTES, combined.size)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, deriveVaultAesKeyV1(privKey32), GCMParameterSpec(128, iv))
+                val plainBytes = cipher.doFinal(ciphertext)
+                String(plainBytes, Charsets.UTF_8)
+            }
+            else -> throw IllegalArgumentException("Format de sauvegarde chiffrée non reconnu")
+        }
     }
+
+    private const val VAULT_V1_PREFIX = "v1:"
+    private const val VAULT_V2_PREFIX = "v2:"
+    private const val VAULT_V2_SALT_BYTES = 32
+    private const val GCM_IV_BYTES = 12
+    private const val MAX_DECOMPRESSED_BYTES = 16 * 1024 * 1024
+    private val VAULT_V2_INFO = "fr.galaxie.idee.nostr-vault.v2".toByteArray(Charsets.UTF_8)
+    private val VAULT_V2_AAD_PREFIX = "v2|fr.galaxie.idee.backup|".toByteArray(Charsets.UTF_8)
 }
