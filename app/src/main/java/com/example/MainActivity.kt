@@ -153,6 +153,10 @@ fun MesIdeeApp(
         )
     }
 
+    LaunchedEffect(Unit) {
+        NoteReminderScheduler.ensureChannel(context)
+    }
+
     LaunchedEffect(prefs.lastNostrSyncAt) {
         val reminderNotes = notesViewModel.getNotesWithReminder()
         NoteReminderScheduler.syncAll(context, reminderNotes)

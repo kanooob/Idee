@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import android.Manifest
-import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -24,8 +23,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.AlarmOff
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.Nightlight
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
@@ -55,7 +56,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.NoteEntity
 import com.example.notifications.NoteReminderScheduler
@@ -79,6 +79,8 @@ fun NoteOptionsSheet(
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showReminderOptions by remember { mutableStateOf(false) }
+    var showCustomReminderPicker by remember { mutableStateOf(false) }
+    var showNotificationsDisabledDialog by remember { mutableStateOf(false) }
     var pendingReminderAt by remember { mutableStateOf<Long?>(null) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -87,27 +89,34 @@ fun NoteOptionsSheet(
         val target = pendingReminderAt
         pendingReminderAt = null
         if (granted && target != null) {
-            onScheduleReminder(target)
+            if (NoteReminderScheduler.areNotificationsEnabled(context)) {
+                onScheduleReminder(target)
+            } else {
+                showNotificationsDisabledDialog = true
+            }
         } else if (!granted) {
             Toast.makeText(
                 context,
                 context.getString(R.string.notification_permission_denied),
                 Toast.LENGTH_LONG,
             ).show()
+            showNotificationsDisabledDialog = true
         }
     }
 
     val requestSchedule: (Long) -> Unit = { triggerAt ->
-        val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) != PackageManager.PERMISSION_GRANTED
-        if (needsPermission) {
-            pendingReminderAt = triggerAt
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            onScheduleReminder(triggerAt)
+        NoteReminderScheduler.ensureChannel(context)
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                NoteReminderScheduler.needsRuntimeNotificationPermission(context) -> {
+                pendingReminderAt = triggerAt
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            !NoteReminderScheduler.areNotificationsEnabled(context) -> {
+                pendingReminderAt = triggerAt
+                showNotificationsDisabledDialog = true
+            }
+            else -> onScheduleReminder(triggerAt)
         }
     }
 
@@ -195,7 +204,11 @@ fun NoteOptionsSheet(
                     NoteOptionRow(
                         icon = Icons.Outlined.Alarm,
                         label = stringResource(R.string.note_option_remind_later),
-                        subtitle = stringResource(R.string.note_option_remind_subtitle, configuredTimeLabel),
+                        subtitle = if (activeReminder != null) {
+                            formatRelativeDateTime(activeReminder)
+                        } else {
+                            stringResource(R.string.note_option_remind_subtitle, configuredTimeLabel)
+                        },
                         testTag = "note_option_remind",
                         onClick = { showReminderOptions = true },
                     )
@@ -269,13 +282,16 @@ fun NoteOptionsSheet(
     }
 
     if (showReminderOptions) {
-        val nextConfigured = remember(reminderHour, reminderMinute) {
-            NoteReminderScheduler.computeNextOccurrence(reminderHour, reminderMinute)
+        val now = remember { System.currentTimeMillis() }
+        val nextConfigured = remember(reminderHour, reminderMinute, now) {
+            NoteReminderScheduler.computeNextOccurrence(reminderHour, reminderMinute, now)
         }
-        val tomorrowConfigured = remember(reminderHour, reminderMinute) {
-            NoteReminderScheduler.computeTomorrowOccurrence(reminderHour, reminderMinute)
+        val tomorrowConfigured = remember(reminderHour, reminderMinute, now) {
+            NoteReminderScheduler.computeTomorrowOccurrence(reminderHour, reminderMinute, now)
         }
-        val inOneHour = remember { System.currentTimeMillis() + 60L * 60L * 1000L }
+        val inOneHour = remember(now) { now + 60L * 60L * 1000L }
+        val tonightAt20 = remember(now) { NoteReminderScheduler.computeTodayAt(20, 0, now) }
+        val showTonight = tonightAt20 > now + 30L * 60L * 1000L
 
         AlertDialog(
             onDismissRequest = { showReminderOptions = false },
@@ -283,12 +299,14 @@ fun NoteOptionsSheet(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ReminderChoiceCard(
-                        icon = Icons.Outlined.NotificationsActive,
-                        title = stringResource(R.string.note_remind_at_configured, configuredTimeLabel),
-                        subtitle = formatRelativeDateTime(nextConfigured),
+                        icon = Icons.Outlined.CalendarMonth,
+                        title = stringResource(R.string.note_remind_custom_choice),
+                        subtitle = stringResource(R.string.note_remind_custom_choice_desc),
+                        highlighted = true,
+                        testTag = "note_remind_custom_option",
                         onClick = {
                             showReminderOptions = false
-                            requestSchedule(nextConfigured)
+                            showCustomReminderPicker = true
                         },
                     )
                     ReminderChoiceCard(
@@ -298,6 +316,26 @@ fun NoteOptionsSheet(
                         onClick = {
                             showReminderOptions = false
                             requestSchedule(inOneHour)
+                        },
+                    )
+                    if (showTonight) {
+                        ReminderChoiceCard(
+                            icon = Icons.Outlined.Nightlight,
+                            title = stringResource(R.string.note_remind_tonight),
+                            subtitle = formatRelativeDateTime(tonightAt20),
+                            onClick = {
+                                showReminderOptions = false
+                                requestSchedule(tonightAt20)
+                            },
+                        )
+                    }
+                    ReminderChoiceCard(
+                        icon = Icons.Outlined.NotificationsActive,
+                        title = stringResource(R.string.note_remind_at_configured, configuredTimeLabel),
+                        subtitle = formatRelativeDateTime(nextConfigured),
+                        onClick = {
+                            showReminderOptions = false
+                            requestSchedule(nextConfigured)
                         },
                     )
                     if (tomorrowConfigured != nextConfigured) {
@@ -316,6 +354,51 @@ fun NoteOptionsSheet(
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { showReminderOptions = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    if (showCustomReminderPicker) {
+        CustomReminderScheduleDialog(
+            initialHour = reminderHour,
+            initialMinute = reminderMinute,
+            existingReminderAt = activeReminder,
+            onDismiss = { showCustomReminderPicker = false },
+            onConfirm = { triggerAt ->
+                showCustomReminderPicker = false
+                requestSchedule(triggerAt)
+            },
+        )
+    }
+
+    if (showNotificationsDisabledDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showNotificationsDisabledDialog = false
+                pendingReminderAt = null
+            },
+            title = { Text(stringResource(R.string.notification_permission_dialog_title)) },
+            text = { Text(stringResource(R.string.notification_permission_dialog_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showNotificationsDisabledDialog = false
+                        pendingReminderAt = null
+                        NoteReminderScheduler.openNotificationSettings(context)
+                    },
+                ) {
+                    Text(stringResource(R.string.notification_permission_open_settings))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showNotificationsDisabledDialog = false
+                        pendingReminderAt = null
+                    },
+                ) {
                     Text(stringResource(R.string.action_cancel))
                 }
             },
@@ -397,34 +480,59 @@ private fun ReminderChoiceCard(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    highlighted: Boolean = false,
+    testTag: String? = null,
     onClick: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.background,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = if (highlighted) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.background
+        },
+        border = BorderStroke(
+            1.dp,
+            if (highlighted) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            },
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .let { if (testTag != null) it.testTag(testTag) else it },
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
+                    .background(
+                        if (highlighted) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        },
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = if (highlighted) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
                     modifier = Modifier.size(20.dp),
                 )
             }

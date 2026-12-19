@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="backups_cache"
+        path="backups/" />
+    <files-path
+        name="backups_files"
+        path="backups/" />
+</paths>

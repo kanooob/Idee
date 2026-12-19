@@ -46,6 +46,8 @@ data class UserPreferences(
     val autoUpdateEnabled: Boolean = true,
     val reminderHour: Int = 9,
     val reminderMinute: Int = 0,
+    val cloudedAutoBackupAllowed: Boolean = false,
+    val lastCloudedBackupAt: Long = 0L,
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -62,6 +64,8 @@ class UserPreferencesRepository(private val context: Context) {
         val AUTO_UPDATE_ENABLED = booleanPreferencesKey("auto_update_enabled")
         val REMINDER_HOUR = intPreferencesKey("reminder_hour")
         val REMINDER_MINUTE = intPreferencesKey("reminder_minute")
+        val CLOUDED_AUTO_BACKUP_ALLOWED = booleanPreferencesKey("clouded_auto_backup_allowed")
+        val LAST_CLOUDED_BACKUP_AT = longPreferencesKey("last_clouded_backup_at")
     }
 
     val preferences: Flow<UserPreferences> = context.userPreferencesDataStore.data.map { prefs ->
@@ -77,6 +81,8 @@ class UserPreferencesRepository(private val context: Context) {
             autoUpdateEnabled = prefs[Keys.AUTO_UPDATE_ENABLED] ?: true,
             reminderHour = (prefs[Keys.REMINDER_HOUR] ?: 9).coerceIn(0, 23),
             reminderMinute = (prefs[Keys.REMINDER_MINUTE] ?: 0).coerceIn(0, 59),
+            cloudedAutoBackupAllowed = prefs[Keys.CLOUDED_AUTO_BACKUP_ALLOWED] ?: false,
+            lastCloudedBackupAt = prefs[Keys.LAST_CLOUDED_BACKUP_AT] ?: 0L,
         )
     }
 
@@ -144,6 +150,18 @@ class UserPreferencesRepository(private val context: Context) {
         context.userPreferencesDataStore.edit { prefs ->
             prefs[Keys.REMINDER_HOUR] = hour.coerceIn(0, 23)
             prefs[Keys.REMINDER_MINUTE] = minute.coerceIn(0, 59)
+        }
+    }
+
+    suspend fun setCloudedAutoBackupAllowed(allowed: Boolean) {
+        context.userPreferencesDataStore.edit { prefs ->
+            prefs[Keys.CLOUDED_AUTO_BACKUP_ALLOWED] = allowed
+        }
+    }
+
+    suspend fun updateLastCloudedBackupAt(timestamp: Long = System.currentTimeMillis()) {
+        context.userPreferencesDataStore.edit { prefs ->
+            prefs[Keys.LAST_CLOUDED_BACKUP_AT] = timestamp
         }
     }
 }

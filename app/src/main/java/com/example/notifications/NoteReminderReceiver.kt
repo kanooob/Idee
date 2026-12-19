@@ -46,6 +46,7 @@ class NoteReminderReceiver : BroadcastReceiver() {
                     ) == PackageManager.PERMISSION_GRANTED
 
                 if (!canPost) return@launch
+                if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return@launch
 
                 NoteReminderScheduler.ensureChannel(context)
                 val tapIntent = NoteReminderScheduler.buildOpenNotePendingIntent(
@@ -54,19 +55,27 @@ class NoteReminderReceiver : BroadcastReceiver() {
                     projectId = note.projectId,
                 )
                 val notification = NotificationCompat.Builder(context, NoteReminderScheduler.CHANNEL_ID)
-                    .setSmallIcon(R.drawable.ic_launcher_foreground)
+                    .setSmallIcon(R.drawable.ic_stat_lightbulb)
+                    .setColor(ContextCompat.getColor(context, R.color.olive_primary))
                     .setContentTitle(projectTitle)
                     .setContentText(bodyText)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setDefaults(NotificationCompat.DEFAULT_ALL)
                     .setAutoCancel(true)
                     .setContentIntent(tapIntent)
                     .build()
 
-                NotificationManagerCompat.from(context).notify(
-                    (note.id and 0x7FFFFFFFL).toInt(),
-                    notification,
-                )
+                try {
+                    NotificationManagerCompat.from(context).notify(
+                        (note.id and 0x7FFFFFFFL).toInt(),
+                        notification,
+                    )
+                } catch (_: SecurityException) {
+                    // Permission revoked just before posting.
+                }
             } finally {
                 pendingResult.finish()
             }
@@ -76,7 +85,13 @@ class NoteReminderReceiver : BroadcastReceiver() {
 
 class BootReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            -> Unit
+            else -> return
+        }
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {

@@ -15,6 +15,9 @@
     <string name="cd_delete_note">Supprimer la note</string>
     <string name="cd_preview_markdown">Aperçu Markdown</string>
     <string name="cd_edit_markdown">Modifier le texte Markdown</string>
+    <string name="cd_copy_note_text">Copier tout le texte</string>
+    <string name="editor_text_copied_toast">Texte copié dans le presse-papiers</string>
+    <string name="editor_nothing_to_copy_toast">Aucun texte à copier</string>
     <string name="cd_more_options">Plus d\'options</string>
     <string name="cd_open_project">Ouvrir le projet</string>
     <string name="cd_edit_project">Modifier le projet</string>
@@ -62,7 +65,7 @@
 
     <string name="note_option_open">Ouvrir la note</string>
     <string name="note_option_rename">Renommer</string>
-    <string name="note_option_remind_later">Notifier pour plus tard</string>
+    <string name="note_option_remind_later">Choisir quand notifier</string>
     <string name="note_option_remind_subtitle">Par défaut à %1$s</string>
     <string name="note_option_cancel_reminder">Supprimer le rappel</string>
     <string name="note_option_delete">Supprimer</string>
@@ -73,12 +76,26 @@
     <string name="note_remind_dialog_title">Quand vous notifier ?</string>
     <string name="note_remind_at_configured">À votre heure (%1$s)</string>
     <string name="note_remind_in_one_hour">Dans 1 heure</string>
+    <string name="note_remind_tonight">Ce soir à 20:00</string>
     <string name="note_remind_tomorrow">Demain à %1$s</string>
+    <string name="note_remind_custom_choice">Choisir la date et l\'heure</string>
+    <string name="note_remind_custom_choice_desc">Définir un jour et une heure précis</string>
+    <string name="note_remind_custom_title">Programmer un rappel</string>
+    <string name="note_remind_custom_subtitle">Choisissez le jour et l\'heure de la notification</string>
+    <string name="note_remind_pick_date">Choisir une date</string>
+    <string name="note_remind_past_error">Choisissez une heure future pour le rappel</string>
+    <string name="note_remind_schedule_action">Programmer</string>
     <string name="note_reminder_scheduled_toast">Rappel programmé : %1$s</string>
     <string name="note_reminder_cancelled_toast">Rappel supprimé</string>
     <string name="notification_channel_name">Rappels de notes</string>
     <string name="notification_channel_desc">Notifications programmées pour vos notes Mes Idée</string>
     <string name="notification_permission_denied">Autorisez les notifications pour recevoir vos rappels</string>
+    <string name="notification_permission_dialog_title">Activer les notifications</string>
+    <string name="notification_permission_dialog_body">Pour recevoir votre rappel au moment choisi, autorisez Mes Idée à envoyer des notifications.</string>
+    <string name="notification_permission_open_settings">Ouvrir les réglages</string>
+    <string name="time_picker_subtitle">Faites défiler ou choisissez une heure rapide</string>
+    <string name="time_picker_hours_label">HEURES</string>
+    <string name="time_picker_minutes_label">MINUTES</string>
 
     <string name="welcome_title">Bienvenue dans Mes Idée</string>
     <string name="welcome_subtitle">Organisez vos notes Markdown par projets avec une sauvegarde cloud chiffrée de bout en bout.</string>
@@ -180,4 +197,39 @@
     <string name="home_update_banner_action">Voir</string>
     <string name="home_update_banner_later">Plus tard</string>
     <string name="settings_version_label">Mes Idée • Version %1$s</string>
+
+    <string name="settings_group_clouded">Sauvegarde Clouded</string>
+    <string name="settings_clouded_export_button">Exporter vers Clouded</string>
+    <string name="settings_clouded_export_desc">Déposer une archive ZIP locale dans Clouded</string>
+    <string name="settings_clouded_restore_button">Restaurer depuis Clouded</string>
+    <string name="settings_clouded_restore_desc">Parcourir et importer une sauvegarde locale</string>
+    <string name="settings_clouded_list_button">Choisir une sauvegarde</string>
+    <string name="settings_clouded_list_desc">Afficher la liste des archives disponibles dans Clouded</string>
+    <string name="settings_clouded_missing_title">Application Clouded non détectée</string>
+    <string name="settings_clouded_missing_body">Installez Clouded (fr.galaxie.clouded v2.0.0+) pour exporter et restaurer vos sauvegardes locales.</string>
+    <string name="settings_clouded_strict_hint">Premier dépôt en mode strict : pensez à autoriser Mes Idée dans Clouded si la sauvegarde est mise en attente de validation.</string>
+    <string name="settings_clouded_export_success">Sauvegarde envoyée à Clouded (%1$s)</string>
+    <string name="settings_clouded_export_success_no_name">Sauvegarde envoyée à Clouded</string>
+    <string name="settings_clouded_export_cancelled">Export vers Clouded annulé</string>
+    <string name="settings_clouded_export_error">Impossible de préparer ou d\'envoyer la sauvegarde vers Clouded</string>
+    <string name="settings_clouded_pending_title">Validation requise dans Clouded</string>
+    <string name="settings_clouded_pending_body">Le dépôt a été mis en attente de validation (mode strict de Clouded). Ouvrez Clouded pour approuver Mes Idée et finaliser la sauvegarde.</string>
+    <string name="settings_clouded_pending_body_file">Le fichier %1$s a été mis en attente de validation (mode strict de Clouded). Ouvrez Clouded pour approuver Mes Idée et finaliser la sauvegarde.</string>
+    <string name="settings_clouded_restore_success">%1$d note(s) restaurée(s) depuis Clouded</string>
+    <string name="settings_clouded_restore_uptodate">Restauration terminée : vos notes sont déjà à jour</string>
+    <string name="settings_clouded_restore_error">Impossible de lire ou restaurer la sauvegarde Clouded</string>
+    <string name="settings_clouded_restore_cancelled">Restauration depuis Clouded annulée</string>
+    <string name="settings_clouded_list_title">Sauvegardes Clouded</string>
+    <string name="settings_clouded_list_empty">Aucune sauvegarde disponible pour Mes Idée dans Clouded.</string>
+    <string name="settings_clouded_not_installed_toast">Clouded (fr.galaxie.clouded) n\'est pas installé sur cet appareil</string>
+    <string name="settings_clouded_action_ok">OK</string>
+    <string name="settings_clouded_register_button">Activer les sauvegardes auto</string>
+    <string name="settings_clouded_register_desc">Enregistrer Mes Idée dans Clouded (fréquence réglée dans Clouded)</string>
+    <string name="settings_clouded_registered_badge">Enregistrée</string>
+    <string name="settings_clouded_last_backup">Dernière sauvegarde : %1$s</string>
+    <string name="settings_clouded_register_success">Mes Idée est enregistrée pour les sauvegardes automatiques Clouded</string>
+    <string name="settings_clouded_register_not_confirmed">L\'enregistrement automatique n\'a pas été confirmé par Clouded</string>
+    <string name="settings_clouded_register_cancelled">Enregistrement automatique annulé</string>
+    <string name="settings_clouded_register_error">Impossible de contacter Clouded pour l\'enregistrement</string>
+    <string name="settings_clouded_auto_hint">La fréquence des sauvegardes automatiques (stockage local ou WebDAV) se configure directement dans Clouded après enregistrement.</string>
 </resources>

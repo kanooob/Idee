@@ -341,6 +341,18 @@ class NotesViewModel(
         }
     }
 
+    fun setCloudedAutoBackupAllowed(allowed: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setCloudedAutoBackupAllowed(allowed)
+        }
+    }
+
+    fun recordCloudedBackupCompleted(timestamp: Long = System.currentTimeMillis()) {
+        viewModelScope.launch {
+            prefsRepository.updateLastCloudedBackupAt(timestamp)
+        }
+    }
+
     suspend fun getNotesWithReminder(): List<NoteEntity> = repository.getNotesWithReminder()
 
     fun onNoteSaved() {

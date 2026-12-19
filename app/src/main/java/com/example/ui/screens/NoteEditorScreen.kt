@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -34,6 +37,7 @@ import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
@@ -64,6 +68,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,10 +87,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -115,6 +124,40 @@ fun NoteEditorScreen(
     var showProjectSheet by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
+    var justCopied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(justCopied) {
+        if (justCopied) {
+            delay(1500L)
+            justCopied = false
+        }
+    }
+
+    val copyAllNoteText: () -> Unit = {
+        val cleanTitle = uiState.title.trim()
+        val body = uiState.content.text
+        val fullText = when {
+            cleanTitle.isNotEmpty() && body.isNotBlank() -> "$cleanTitle\n\n$body"
+            cleanTitle.isNotEmpty() -> cleanTitle
+            else -> body
+        }
+        if (fullText.isBlank()) {
+            Toast.makeText(
+                context,
+                context.getString(R.string.editor_nothing_to_copy_toast),
+                Toast.LENGTH_SHORT,
+            ).show()
+        } else {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText(cleanTitle.ifEmpty { "note" }, fullText))
+            justCopied = true
+            Toast.makeText(
+                context,
+                context.getString(R.string.editor_text_copied_toast),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -262,6 +305,22 @@ fun NoteEditorScreen(
                     }
                 }
 
+                IconButton(
+                    onClick = copyAllNoteText,
+                    modifier = Modifier.testTag("editor_copy_text_button"),
+                ) {
+                    Icon(
+                        imageVector = if (justCopied) Icons.Rounded.Check else Icons.Outlined.ContentCopy,
+                        contentDescription = stringResource(R.string.cd_copy_note_text),
+                        tint = if (justCopied) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+
                 Box {
                     IconButton(
                         onClick = { showTopMenu = true },
@@ -352,9 +411,21 @@ fun NoteEditorScreen(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
             val verticalScroll = rememberScrollState()
-            val noteLineHeightSp = 26.sp
-            val lineHeightPx = remember(density) { with(density) { noteLineHeightSp.toPx() } }
+            val noteLineHeightSp = 28.sp
+            val fallbackLineHeightPx = with(density) { noteLineHeightSp.toPx() }
             val guideLineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            val noteTextStyle = MaterialTheme.typography.bodyLarge.copy(
+                color = MaterialTheme.colorScheme.onSurface,
+                lineHeight = noteLineHeightSp,
+                lineHeightStyle = LineHeightStyle(
+                    alignment = LineHeightStyle.Alignment.Center,
+                    trim = LineHeightStyle.Trim.None,
+                ),
+                platformStyle = PlatformTextStyle(
+                    includeFontPadding = false,
+                ),
+            )
+            var contentTextLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
 
             Column(
                 modifier = Modifier
@@ -426,20 +497,59 @@ fun NoteEditorScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Ruled notebook page: BasicTextField wraps existing lines, and tapping
-                    // any line below immediately jumps the cursor there without pressing Enter.
+                    // Ruled notebook page: every line is positioned directly from the measured
+                    // TextLayoutResult line bottoms so text and rulings stay strictly aligned.
+                    val effectiveStepPx = contentTextLayout?.let { layout ->
+                        if (layout.lineCount > 0) {
+                            (layout.getLineBottom(0) - layout.getLineTop(0)).takeIf { it > 1f }
+                        } else {
+                            null
+                        }
+                    } ?: fallbackLineHeightPx
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .drawBehind {
-                                val step = lineHeightPx.coerceAtLeast(20f)
-                                var y = step
+                                val strokePx = 1.dp.toPx()
+                                val halfStroke = strokePx / 2f
+                                val layout = contentTextLayout
+                                val step = if (layout != null && layout.lineCount > 0) {
+                                    val firstHeight = layout.getLineBottom(0) - layout.getLineTop(0)
+                                    if (firstHeight > 1f) firstHeight else fallbackLineHeightPx
+                                } else {
+                                    fallbackLineHeightPx
+                                }.coerceAtLeast(20f)
+
+                                var lastLineBottom = 0f
+                                if (layout != null && layout.lineCount > 0) {
+                                    for (i in 0 until layout.lineCount) {
+                                        val bottom = layout.getLineBottom(i)
+                                        val drawY = bottom - halfStroke
+                                        if (drawY in 0f..size.height) {
+                                            drawLine(
+                                                color = guideLineColor,
+                                                start = Offset(0f, drawY),
+                                                end = Offset(size.width, drawY),
+                                                strokeWidth = strokePx,
+                                            )
+                                        }
+                                        lastLineBottom = bottom
+                                    }
+                                }
+
+                                var y = if (lastLineBottom > 0f) {
+                                    lastLineBottom + step
+                                } else {
+                                    step
+                                }
                                 while (y < size.height) {
+                                    val drawY = y - halfStroke
                                     drawLine(
                                         color = guideLineColor,
-                                        start = Offset(0f, y),
-                                        end = Offset(size.width, y),
-                                        strokeWidth = 1.dp.toPx(),
+                                        start = Offset(0f, drawY),
+                                        end = Offset(size.width, drawY),
+                                        strokeWidth = strokePx,
                                     )
                                     y += step
                                 }
@@ -448,11 +558,9 @@ fun NoteEditorScreen(
                         BasicTextField(
                             value = uiState.content,
                             onValueChange = viewModel::updateContent,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
-                                lineHeight = noteLineHeightSp,
-                            ),
+                            textStyle = noteTextStyle,
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            onTextLayout = { contentTextLayout = it },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .focusRequester(contentFocusRequester)
@@ -462,10 +570,9 @@ fun NoteEditorScreen(
                                     if (uiState.content.text.isEmpty()) {
                                         Text(
                                             text = stringResource(R.string.editor_content_placeholder),
-                                            style = MaterialTheme.typography.bodyLarge.copy(
-                                                lineHeight = noteLineHeightSp,
+                                            style = noteTextStyle.copy(
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                                             ),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                                         )
                                     }
                                     innerTextField()
@@ -477,9 +584,9 @@ fun NoteEditorScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 460.dp)
-                                .pointerInput(lineHeightPx) {
+                                .pointerInput(effectiveStepPx) {
                                     detectTapGestures { tapOffset ->
-                                        val extraLines = ((tapOffset.y / lineHeightPx).toInt() + 1)
+                                        val extraLines = ((tapOffset.y / effectiveStepPx.coerceAtLeast(20f)).toInt() + 1)
                                             .coerceIn(1, 50)
                                         viewModel.jumpToEmptyLine(extraLines)
                                         contentFocusRequester.requestFocus()

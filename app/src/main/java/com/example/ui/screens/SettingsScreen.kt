@@ -55,8 +55,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimePicker
-import androidx.compose.material3.rememberTimePickerState
+import com.example.ui.components.CloudedBackupSection
+import com.example.ui.components.CustomTimePickerDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -474,6 +474,8 @@ fun SettingsScreen(
                         )
                     }
 
+                    CloudedBackupSection(viewModel = viewModel)
+
                     SettingsGroup(title = stringResource(R.string.settings_group_app)) {
                         Row(
                             modifier = Modifier
@@ -620,46 +622,19 @@ fun SettingsScreen(
     }
 
     if (showTimePickerDialog) {
-        val timePickerState = rememberTimePickerState(
+        CustomTimePickerDialog(
             initialHour = reminderHour,
             initialMinute = reminderMinute,
-            is24Hour = true,
-        )
-        AlertDialog(
-            onDismissRequest = { showTimePickerDialog = false },
-            title = { Text(stringResource(R.string.settings_reminder_time_title)) },
-            text = {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    TimePicker(state = timePickerState)
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.updateReminderTime(timePickerState.hour, timePickerState.minute)
-                        val formatted = NoteReminderScheduler.formatTime(
-                            timePickerState.hour,
-                            timePickerState.minute,
-                        )
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.settings_reminder_time_saved, formatted),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                        showTimePickerDialog = false
-                    },
-                    modifier = Modifier.testTag("settings_reminder_time_confirm"),
-                ) {
-                    Text(stringResource(R.string.action_save))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTimePickerDialog = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
+            onDismiss = { showTimePickerDialog = false },
+            onConfirm = { hour, minute ->
+                viewModel.updateReminderTime(hour, minute)
+                val formatted = NoteReminderScheduler.formatTime(hour, minute)
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.settings_reminder_time_saved, formatted),
+                    Toast.LENGTH_SHORT,
+                ).show()
+                showTimePickerDialog = false
             },
         )
     }
