@@ -6,17 +6,13 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.AppDatabase
 import com.example.data.JsonBackupSerializer
 import com.example.data.NotesRepository
-import com.example.nostr.NostrCrypto
-import com.example.nostr.NostrSyncClient
 import com.example.ui.markdown.MarkdownBlock
 import com.example.ui.markdown.markdownExcerpt
 import com.example.ui.markdown.parseMarkdownBlocks
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -116,36 +112,8 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `nostr crypto keys bech32 schnorr signature and aes encryption roundtrip`() {
-        val priv = NostrCrypto.generatePrivateKey()
-        val pub = NostrCrypto.derivePublicKeyXOnly(priv)
-        val nsec = NostrCrypto.encodeNsec(priv)
-        val npub = NostrCrypto.encodeNpub(pub)
-
-        assertTrue(nsec.startsWith("nsec1"))
-        assertTrue(npub.startsWith("npub1"))
-        assertArrayEquals(priv, NostrCrypto.parsePrivateKeyInput(nsec))
-        assertArrayEquals(priv, NostrCrypto.parsePrivateKeyInput(NostrCrypto.toHex(priv)))
-
-        val msg = NostrCrypto.sha256("hello nostr".toByteArray())
-        val sig = NostrCrypto.signSchnorrBip340(msg, priv)
-        assertTrue(NostrCrypto.verifySchnorrBip340(msg, pub, sig))
-
-        val encrypted = NostrCrypto.encryptBackupPayload("{\"test\":true}", priv)
-        assertEquals("{\"test\":true}", NostrCrypto.decryptBackupPayload(encrypted, priv))
-
-        val event = NostrSyncClient().buildSignedBackupEventJson("{\"ok\":1}", priv, 1766040000L)
-        val evIdBytes = NostrCrypto.fromHexOrNull(event.getString("id"))
-        val evSigBytes = event.getString("sig").let { hex ->
-            ByteArray(64) { i -> hex.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
-        }
-        assertNotNull(evIdBytes)
-        assertTrue(NostrCrypto.verifySchnorrBip340(evIdBytes!!, pub, evSigBytes))
-    }
-
-    @Test
     fun `json backup serialization and merge restore preserve projects and notes`() = runTest {
-        val proj = repository.createProject("Nostr Projet")
+        val proj = repository.createProject("Mon Projet")
         repository.saveNote(null, proj.id, "Ma Note", "# Hello\nLigne 2")
 
         val json = JsonBackupSerializer.toJsonString(
@@ -170,7 +138,7 @@ class ExampleRobolectricTest {
             val importedCount = freshRepo.mergeBackup(snapshot.projects, snapshot.notes)
             assertEquals(1, importedCount)
             val restoredProjects = freshRepo.getAllProjectsSnapshot()
-            assertEquals("Nostr Projet", restoredProjects.first().name)
+            assertEquals("Mon Projet", restoredProjects.first().name)
             val restoredNotes = freshRepo.getAllNotesSnapshot()
             assertEquals("Ma Note", restoredNotes.first().title)
         } finally {

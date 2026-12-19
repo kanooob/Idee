@@ -34,8 +34,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.Autorenew
-import androidx.compose.material.icons.outlined.Cloud
-import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Person
@@ -93,7 +91,6 @@ import java.util.Locale
 fun SettingsScreen(
     viewModel: NotesViewModel,
     onBackClick: () -> Unit,
-    onOpenCloudSettings: () -> Unit,
 ) {
     val prefs by viewModel.userPreferences.collectAsStateWithLifecycle()
     val updateStatus by viewModel.updateStatus.collectAsStateWithLifecycle()
@@ -188,19 +185,10 @@ fun SettingsScreen(
         }
     }
 
-    val isNostrEnabled = currentPrefs?.nostrEnabled == true
     val reminderHour = currentPrefs?.reminderHour ?: 9
     val reminderMinute = currentPrefs?.reminderMinute ?: 0
     val reminderTimeLabel = remember(reminderHour, reminderMinute) {
         NoteReminderScheduler.formatTime(reminderHour, reminderMinute)
-    }
-    val lastSyncLabel = remember(currentPrefs?.lastNostrSyncAt) {
-        val ts = currentPrefs?.lastNostrSyncAt ?: 0L
-        if (ts > 0L) {
-            SimpleDateFormat("dd/MM 'à' HH:mm", Locale.FRANCE).format(Date(ts))
-        } else {
-            null
-        }
     }
     val displayPseudo = currentPrefs?.pseudo?.takeIf { it.isNotBlank() } ?: "Mes Idée"
     val pseudoInitial = remember(displayPseudo) {
@@ -336,68 +324,7 @@ fun SettingsScreen(
                         }
                     }
 
-                    SettingsGroup(title = stringResource(R.string.settings_group_sync_reminders)) {
-                        SettingsActionRow(
-                            icon = if (isNostrEnabled) Icons.Outlined.Cloud else Icons.Outlined.CloudOff,
-                            iconContainerColor = if (isNostrEnabled) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            },
-                            iconTint = if (isNostrEnabled) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            title = stringResource(R.string.settings_cloud_menu_title),
-                            subtitle = if (isNostrEnabled) {
-                                lastSyncLabel?.let { stringResource(R.string.settings_nostr_last_sync, it) }
-                                    ?: stringResource(R.string.settings_nostr_never_synced)
-                            } else {
-                                stringResource(R.string.settings_cloud_menu_desc_off)
-                            },
-                            trailing = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = if (isNostrEnabled) {
-                                            MaterialTheme.colorScheme.primaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceVariant
-                                        },
-                                    ) {
-                                        Text(
-                                            text = if (isNostrEnabled) {
-                                                stringResource(R.string.settings_cloud_status_on)
-                                            } else {
-                                                stringResource(R.string.settings_cloud_status_off)
-                                            },
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontWeight = FontWeight.SemiBold,
-                                            ),
-                                            color = if (isNostrEnabled) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                            },
-                            testTag = "settings_cloud_menu_row",
-                            onClick = onOpenCloudSettings,
-                        )
-                        SettingsDivider()
+                    SettingsGroup(title = stringResource(R.string.settings_group_reminders)) {
                         SettingsActionRow(
                             icon = Icons.Outlined.Alarm,
                             title = stringResource(R.string.settings_reminder_time_title),

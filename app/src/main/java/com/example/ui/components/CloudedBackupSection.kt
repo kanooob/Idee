@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -22,13 +21,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Restore
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -41,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,11 +60,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import com.example.backup.CloudedBackupManager
-import com.example.backup.CloudedDepositResult
-import com.example.backup.CloudedRegisterResult
+import com.example.clouded.BackupArtifact
+import com.example.clouded.CloudedConnectResult
+import com.example.clouded.CloudedDepositResult
+import com.example.clouded.CloudedFetchResult
+import com.example.clouded.CloudedVaultClient
 import com.example.notifications.NoteReminderScheduler
 import com.example.ui.NotesViewModel
 import com.example.ui.screens.SettingsDivider
@@ -84,20 +86,27 @@ fun CloudedBackupSection(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    val prefs by viewModel.userPreferences.collectAsStateWithLifecycle()
 
-    var availability by remember { mutableStateOf(CloudedBackupManager.checkAvailability(context)) }
+    var availability by remember { mutableStateOf(CloudedVaultClient.checkAvailability(context)) }
+    var pinnedCert by remember { mutableStateOf(CloudedVaultClient.getPinnedCertSha256(context)) }
+    var lastBackupAt by remember { mutableLongStateOf(CloudedVaultClient.getLastBackupAt(context)) }
+
     var isWorking by remember { mutableStateOf(false) }
-    var pendingTempBackupFile by remember { mutableStateOf<File?>(null) }
-    var pendingValidationMessage by remember { mutableStateOf<String?>(null) }
+    var activeRequestIsListOnly by remember { mutableStateOf(false) }
+    var pendingTempArtifact by remember { mutableStateOf<BackupArtifact?>(null) }
     var backupListToShow by remember { mutableStateOf<List<String>?>(null) }
     var showEmptyListDialog by remember { mutableStateOf(false) }
+    var showUnpairDialog by remember { mutableStateOf(false) }
 
-    val isRegistered = prefs?.cloudedAutoBackupAllowed == true
-    val lastBackupLabel = remember(prefs?.lastCloudedBackupAt) {
-        val ts = prefs?.lastCloudedBackupAt ?: 0L
-        if (ts > 0L) {
-            SimpleDateFormat("dd/MM 'à' HH:mm", Locale.FRANCE).format(Date(ts))
+    val refreshCloudedState: () -> Unit = {
+        availability = CloudedVaultClient.checkAvailability(context)
+        pinnedCert = CloudedVaultClient.getPinnedCertSha256(context)
+        lastBackupAt = CloudedVaultClient.getLastBackupAt(context)
+    }
+
+    val lastBackupLabel = remember(lastBackupAt) {
+        if (lastBackupAt > 0L) {
+            SimpleDateFormat("dd/MM 'à' HH:mm", Locale.FRANCE).format(Date(lastBackupAt))
         } else {
             null
         }
@@ -106,7 +115,7 @@ fun CloudedBackupSection(
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                availability = CloudedBackupManager.checkAvailability(context)
+                refreshCloudedState()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -115,62 +124,25 @@ fun CloudedBackupSection(
         }
     }
 
-    val handleRestoreUri: (android.net.Uri) -> Unit = { uri ->
-        scope.launch {
-            isWorking = true
-            try {
-                val jsonContent = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use { stream ->
-                        CloudedBackupManager.readBackupJsonFromStream(stream)
-                    } ?: throw IllegalStateException("Flux de sauvegarde introuvable")
-                }
-                viewModel.importFromJson(jsonContent)
-                    .onSuccess { importedCount ->
-                        val message = if (importedCount > 0) {
-                            context.getString(R.string.settings_clouded_restore_success, importedCount)
-                        } else {
-                            context.getString(R.string.settings_clouded_restore_uptodate)
-                        }
-                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-                        val reminderNotes = viewModel.getNotesWithReminder()
-                        NoteReminderScheduler.syncAll(context, reminderNotes)
-                    }
-                    .onFailure {
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.settings_clouded_restore_error),
-                            Toast.LENGTH_LONG,
-                        ).show()
-                    }
-            } catch (_: Exception) {
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.settings_clouded_restore_error),
-                    Toast.LENGTH_LONG,
-                ).show()
-            } finally {
-                isWorking = false
-            }
-        }
-    }
-
-    val registerLauncher = rememberLauncherForActivityResult(
+    val connectLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         isWorking = false
-        when (val outcome = CloudedBackupManager.parseRegisterResult(result.resultCode, result.data)) {
-            is CloudedRegisterResult.Registered -> {
-                viewModel.setCloudedAutoBackupAllowed(outcome.isRegistered)
-                val msg = if (outcome.isRegistered) {
-                    context.getString(R.string.settings_clouded_register_success)
-                } else {
-                    context.getString(R.string.settings_clouded_register_not_confirmed)
-                }
-                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+        when (val outcome = CloudedVaultClient.parseConnectResult(context, result.resultCode, result.data)) {
+            is CloudedConnectResult.Connected -> {
+                pinnedCert = outcome.certSha256
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.settings_clouded_connect_success),
+                    Toast.LENGTH_LONG,
+                ).show()
             }
-            is CloudedRegisterResult.Cancelled -> {
-                val msg = outcome.errorMessage
-                    ?: context.getString(R.string.settings_clouded_register_cancelled)
+            is CloudedConnectResult.Error -> {
+                val msg = CloudedVaultClient.formatErrorMessage(
+                    context = context,
+                    errorCode = outcome.errorCode,
+                    errorMessage = outcome.errorMessage,
+                )
                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
             }
         }
@@ -179,14 +151,17 @@ fun CloudedBackupSection(
     val depositLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        val fileToDelete = pendingTempBackupFile
-        pendingTempBackupFile = null
-        CloudedBackupManager.cleanupBackupFile(context, fileToDelete)
+        val artifactToDelete = pendingTempArtifact
+        pendingTempArtifact = null
+        CloudedVaultClient.cleanupTempFile(context, artifactToDelete?.file)
         isWorking = false
 
-        when (val outcome = CloudedBackupManager.parseDepositResult(result.resultCode, result.data)) {
+        when (val outcome = CloudedVaultClient.parseDepositResult(context, result.resultCode, result.data)) {
             is CloudedDepositResult.Deposited -> {
-                viewModel.recordCloudedBackupCompleted()
+                val now = System.currentTimeMillis()
+                CloudedVaultClient.recordLastBackupAt(context, now)
+                lastBackupAt = now
+                pinnedCert = outcome.certSha256
                 val msg = if (!outcome.filename.isNullOrBlank()) {
                     context.getString(R.string.settings_clouded_export_success, outcome.filename)
                 } else {
@@ -194,20 +169,12 @@ fun CloudedBackupSection(
                 }
                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
             }
-            is CloudedDepositResult.PendingValidation -> {
-                pendingValidationMessage = outcome.message
-                    ?: if (!outcome.filename.isNullOrBlank()) {
-                        context.getString(
-                            R.string.settings_clouded_pending_body_file,
-                            outcome.filename,
-                        )
-                    } else {
-                        context.getString(R.string.settings_clouded_pending_body)
-                    }
-            }
-            is CloudedDepositResult.Cancelled -> {
-                val msg = outcome.errorMessage
-                    ?: context.getString(R.string.settings_clouded_export_cancelled)
+            is CloudedDepositResult.Error -> {
+                val msg = CloudedVaultClient.formatErrorMessage(
+                    context = context,
+                    errorCode = outcome.errorCode,
+                    errorMessage = outcome.errorMessage,
+                )
                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
             }
         }
@@ -216,40 +183,100 @@ fun CloudedBackupSection(
     val fetchLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        isWorking = false
-        if (result.resultCode != Activity.RESULT_OK) {
-            val errorMsg = result.data?.getStringExtra(CloudedBackupManager.EXTRA_ERROR)
-                ?.takeIf { it.isNotBlank() }
-                ?: context.getString(R.string.settings_clouded_restore_cancelled)
-            Toast.makeText(context, errorMsg, Toast.LENGTH_LONG).show()
-            return@rememberLauncherForActivityResult
-        }
+        val wasListOnly = activeRequestIsListOnly
+        activeRequestIsListOnly = false
 
-        val dataIntent = result.data
-        val backupUri = dataIntent?.data
-        val returnedList = dataIntent?.getStringArrayListExtra(CloudedBackupManager.EXTRA_BACKUP_LIST)
-
-        when {
-            backupUri != null -> handleRestoreUri(backupUri)
-            returnedList != null -> {
-                if (returnedList.isEmpty()) {
-                    showEmptyListDialog = true
-                } else {
-                    backupListToShow = returnedList
+        val outcome = CloudedVaultClient.parseFetchResult(
+            context = context,
+            resultCode = result.resultCode,
+            data = result.data,
+            listOnly = wasListOnly,
+        )
+        when (outcome) {
+            is CloudedFetchResult.BackupAvailable -> {
+                pinnedCert = outcome.certSha256
+                scope.launch {
+                    var tempFile: File? = null
+                    try {
+                        val jsonContent = withContext(Dispatchers.IO) {
+                            tempFile = CloudedVaultClient.copyUriAndVerifyIntegrity(
+                                context = context,
+                                sourceUri = outcome.uri,
+                                expectedSha256 = outcome.sha256Hex,
+                            )
+                            CloudedVaultClient.readBackupJsonFromFile(tempFile!!)
+                        }
+                        viewModel.restoreFromCloudedJson(rawJson = jsonContent)
+                            .onSuccess { count ->
+                                CloudedVaultClient.markInitialRestoreCheckDone(context)
+                                val msg = if (count > 0) {
+                                    context.getString(R.string.settings_clouded_restore_success, count)
+                                } else {
+                                    context.getString(R.string.settings_clouded_restore_uptodate)
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                val reminderNotes = viewModel.getNotesWithReminder()
+                                NoteReminderScheduler.syncAll(context, reminderNotes)
+                            }
+                            .onFailure {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.settings_clouded_restore_error),
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                    } catch (e: SecurityException) {
+                        val msg = CloudedVaultClient.formatErrorMessage(
+                            context = context,
+                            errorCode = e.message,
+                            errorMessage = null,
+                        )
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    } catch (_: Exception) {
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.settings_clouded_restore_error),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    } finally {
+                        CloudedVaultClient.cleanupTempFile(context, tempFile)
+                        isWorking = false
+                    }
                 }
             }
-            else -> {
+            is CloudedFetchResult.NoBackupYet -> {
+                pinnedCert = outcome.certSha256
+                CloudedVaultClient.markInitialRestoreCheckDone(context)
+                isWorking = false
                 Toast.makeText(
                     context,
-                    context.getString(R.string.settings_clouded_restore_error),
+                    context.getString(R.string.settings_clouded_restore_empty),
                     Toast.LENGTH_LONG,
                 ).show()
+            }
+            is CloudedFetchResult.BackupList -> {
+                pinnedCert = outcome.certSha256
+                isWorking = false
+                if (outcome.backups.isEmpty()) {
+                    showEmptyListDialog = true
+                } else {
+                    backupListToShow = outcome.backups
+                }
+            }
+            is CloudedFetchResult.Error -> {
+                isWorking = false
+                val msg = CloudedVaultClient.formatErrorMessage(
+                    context = context,
+                    errorCode = outcome.errorCode,
+                    errorMessage = outcome.errorMessage,
+                )
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
             }
         }
     }
 
-    val launchRegister: () -> Unit = {
-        if (!availability.isInstalled || !availability.supportsRegister) {
+    val launchConnect: () -> Unit = {
+        if (!availability.isInstalled || !availability.supportsConnect) {
             Toast.makeText(
                 context,
                 context.getString(R.string.settings_clouded_not_installed_toast),
@@ -258,13 +285,13 @@ fun CloudedBackupSection(
         } else if (!isWorking) {
             try {
                 isWorking = true
-                val intent = CloudedBackupManager.buildRegisterIntent(
+                val intent = CloudedVaultClient.buildConnectIntent(
                     appName = context.getString(R.string.app_name),
                 )
-                registerLauncher.launch(intent)
+                connectLauncher.launch(intent)
             } catch (_: ActivityNotFoundException) {
                 isWorking = false
-                availability = CloudedBackupManager.checkAvailability(context)
+                refreshCloudedState()
                 Toast.makeText(
                     context,
                     context.getString(R.string.settings_clouded_not_installed_toast),
@@ -274,7 +301,7 @@ fun CloudedBackupSection(
                 isWorking = false
                 Toast.makeText(
                     context,
-                    context.getString(R.string.settings_clouded_register_error),
+                    context.getString(R.string.clouded_err_internal),
                     Toast.LENGTH_LONG,
                 ).show()
             }
@@ -291,26 +318,26 @@ fun CloudedBackupSection(
         } else if (!isWorking) {
             scope.launch {
                 isWorking = true
-                var createdFile: File? = null
+                var artifact: BackupArtifact? = null
                 try {
                     val jsonContent = viewModel.buildJsonExport()
-                    createdFile = withContext(Dispatchers.IO) {
-                        CloudedBackupManager.createZipBackupFile(
+                    artifact = withContext(Dispatchers.IO) {
+                        CloudedVaultClient.createBackupZipFile(
                             context = context,
                             jsonContent = jsonContent,
                         )
                     }
-                    val depositIntent = CloudedBackupManager.buildDepositIntent(
+                    val intent = CloudedVaultClient.buildDepositIntent(
                         context = context,
-                        backupFile = createdFile,
+                        artifact = artifact,
                         appName = context.getString(R.string.app_name),
                     )
-                    pendingTempBackupFile = createdFile
-                    depositLauncher.launch(depositIntent)
+                    pendingTempArtifact = artifact
+                    depositLauncher.launch(intent)
                 } catch (_: ActivityNotFoundException) {
-                    pendingTempBackupFile = null
-                    CloudedBackupManager.cleanupBackupFile(context, createdFile)
-                    availability = CloudedBackupManager.checkAvailability(context)
+                    pendingTempArtifact = null
+                    CloudedVaultClient.cleanupTempFile(context, artifact?.file)
+                    refreshCloudedState()
                     isWorking = false
                     Toast.makeText(
                         context,
@@ -318,8 +345,8 @@ fun CloudedBackupSection(
                         Toast.LENGTH_LONG,
                     ).show()
                 } catch (_: Exception) {
-                    pendingTempBackupFile = null
-                    CloudedBackupManager.cleanupBackupFile(context, createdFile)
+                    pendingTempArtifact = null
+                    CloudedVaultClient.cleanupTempFile(context, artifact?.file)
                     isWorking = false
                     Toast.makeText(
                         context,
@@ -341,14 +368,17 @@ fun CloudedBackupSection(
         } else if (!isWorking) {
             try {
                 isWorking = true
-                val fetchIntent = CloudedBackupManager.buildFetchIntent(
-                    listOnly = listOnly,
+                activeRequestIsListOnly = listOnly
+                val intent = CloudedVaultClient.buildFetchIntent(
                     targetFilename = targetFilename,
+                    listOnly = listOnly,
+                    includeBackupList = listOnly,
                 )
-                fetchLauncher.launch(fetchIntent)
+                fetchLauncher.launch(intent)
             } catch (_: ActivityNotFoundException) {
                 isWorking = false
-                availability = CloudedBackupManager.checkAvailability(context)
+                activeRequestIsListOnly = false
+                refreshCloudedState()
                 Toast.makeText(
                     context,
                     context.getString(R.string.settings_clouded_not_installed_toast),
@@ -356,6 +386,7 @@ fun CloudedBackupSection(
                 ).show()
             } catch (_: Exception) {
                 isWorking = false
+                activeRequestIsListOnly = false
                 Toast.makeText(
                     context,
                     context.getString(R.string.settings_clouded_restore_error),
@@ -365,9 +396,10 @@ fun CloudedBackupSection(
         }
     }
 
-    val canRegister = availability.isInstalled && availability.supportsRegister && !isWorking
+    val canConnect = availability.isInstalled && availability.supportsConnect && !isWorking
     val canDeposit = availability.isInstalled && availability.supportsDeposit && !isWorking
     val canFetch = availability.isInstalled && availability.supportsFetch && !isWorking
+    val isPaired = !pinnedCert.isNullOrBlank()
 
     SettingsGroup(title = stringResource(R.string.settings_group_clouded)) {
         if (!availability.isReady) {
@@ -377,31 +409,63 @@ fun CloudedBackupSection(
                     .fillMaxWidth()
                     .testTag("settings_clouded_missing_banner"),
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CloudOff,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CloudOff,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_clouded_missing_title),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_clouded_missing_body),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            if (!CloudedVaultClient.openReleasesPage(context)) {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.settings_clouded_browser_error),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_clouded_download_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.settings_clouded_missing_title),
-                            style = MaterialTheme.typography.bodyMedium.copy(
+                            text = stringResource(R.string.settings_clouded_download_button),
+                            style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = FontWeight.SemiBold,
                             ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = stringResource(R.string.settings_clouded_missing_body),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -412,25 +476,33 @@ fun CloudedBackupSection(
         }
 
         CloudedActionRow(
-            icon = Icons.Outlined.Schedule,
-            title = stringResource(R.string.settings_clouded_register_button),
-            subtitle = lastBackupLabel?.let {
-                stringResource(R.string.settings_clouded_last_backup, it)
-            } ?: stringResource(R.string.settings_clouded_register_desc),
-            enabled = canRegister,
+            icon = Icons.Outlined.Link,
+            title = stringResource(R.string.settings_clouded_connect_button),
+            subtitle = when {
+                isPaired -> stringResource(
+                    R.string.settings_clouded_cert_pinned,
+                    pinnedCert.orEmpty().take(12),
+                )
+                lastBackupLabel != null -> stringResource(
+                    R.string.settings_clouded_last_backup,
+                    lastBackupLabel,
+                )
+                else -> stringResource(R.string.settings_clouded_connect_desc)
+            },
+            enabled = canConnect,
             isLoading = false,
             trailing = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (isRegistered) {
+                    if (isPaired) {
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = MaterialTheme.colorScheme.primaryContainer,
                         ) {
                             Text(
-                                text = stringResource(R.string.settings_clouded_registered_badge),
+                                text = stringResource(R.string.settings_clouded_paired_badge),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.SemiBold,
                                 ),
@@ -447,16 +519,18 @@ fun CloudedBackupSection(
                     )
                 }
             },
-            testTag = "settings_clouded_register_button",
-            onClick = launchRegister,
+            testTag = "settings_clouded_connect_button",
+            onClick = launchConnect,
         )
         SettingsDivider()
         CloudedActionRow(
             icon = Icons.Outlined.Archive,
             title = stringResource(R.string.settings_clouded_export_button),
-            subtitle = stringResource(R.string.settings_clouded_export_desc),
+            subtitle = lastBackupLabel?.let {
+                stringResource(R.string.settings_clouded_last_backup, it)
+            } ?: stringResource(R.string.settings_clouded_export_desc),
             enabled = canDeposit,
-            isLoading = isWorking && pendingTempBackupFile != null,
+            isLoading = isWorking && pendingTempArtifact != null,
             testTag = "settings_clouded_export_button",
             onClick = launchDeposit,
         )
@@ -480,6 +554,19 @@ fun CloudedBackupSection(
             testTag = "settings_clouded_list_button",
             onClick = { launchFetch(true, null) },
         )
+
+        if (isPaired) {
+            SettingsDivider()
+            CloudedActionRow(
+                icon = Icons.Outlined.LinkOff,
+                title = stringResource(R.string.settings_clouded_unpair_button),
+                subtitle = stringResource(R.string.settings_clouded_unpair_desc),
+                enabled = !isWorking,
+                isLoading = false,
+                testTag = "settings_clouded_unpair_button",
+                onClick = { showUnpairDialog = true },
+            )
+        }
 
         if (availability.isReady) {
             HorizontalDivider(
@@ -508,24 +595,34 @@ fun CloudedBackupSection(
         }
     }
 
-    pendingValidationMessage?.let { message ->
+    if (showUnpairDialog) {
         AlertDialog(
-            onDismissRequest = { pendingValidationMessage = null },
-            icon = {
-                Icon(
-                    imageVector = Icons.Outlined.Info,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-            },
-            title = { Text(stringResource(R.string.settings_clouded_pending_title)) },
-            text = { Text(message) },
+            onDismissRequest = { showUnpairDialog = false },
+            title = { Text(stringResource(R.string.settings_clouded_unpair_dialog_title)) },
+            text = { Text(stringResource(R.string.settings_clouded_unpair_dialog_body)) },
             confirmButton = {
                 TextButton(
-                    onClick = { pendingValidationMessage = null },
-                    modifier = Modifier.testTag("clouded_pending_ok_button"),
+                    onClick = {
+                        CloudedVaultClient.clearPairing(context)
+                        pinnedCert = null
+                        showUnpairDialog = false
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.settings_clouded_unpaired_toast),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                    modifier = Modifier.testTag("settings_clouded_unpair_confirm"),
                 ) {
-                    Text(stringResource(R.string.settings_clouded_action_ok))
+                    Text(
+                        text = stringResource(R.string.settings_clouded_action_reset),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnpairDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
                 }
             },
         )

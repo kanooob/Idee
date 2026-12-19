@@ -25,12 +25,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -93,12 +91,9 @@ private fun pickRandomGreeting(pseudo: String): String {
 @Composable
 fun HomeScreen(
     pseudo: String,
-    nostrEnabled: Boolean,
-    isSyncing: Boolean,
     projects: List<ProjectWithCount>,
     onProjectClick: (Long) -> Unit,
     onNewNoteClick: () -> Unit,
-    onSyncClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onRenameProject: (projectId: Long, newName: String, onResult: (Result<Unit>) -> Unit) -> Unit,
     onUpdateProjectIcon: (projectId: Long, iconKey: String) -> Unit,
@@ -172,41 +167,16 @@ fun HomeScreen(
                         )
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (nostrEnabled) {
-                            IconButton(
-                                enabled = !isSyncing,
-                                onClick = onSyncClick,
-                                modifier = Modifier.testTag("home_sync_button"),
-                            ) {
-                                if (isSyncing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(20.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Outlined.CloudUpload,
-                                        contentDescription = stringResource(R.string.cd_sync_nostr),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(24.dp),
-                                    )
-                                }
-                            }
-                        }
-
-                        IconButton(
-                            onClick = onSettingsClick,
-                            modifier = Modifier.testTag("home_settings_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Settings,
-                                contentDescription = stringResource(R.string.cd_settings),
-                                tint = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.size(24.dp),
-                            )
-                        }
+                    IconButton(
+                        onClick = onSettingsClick,
+                        modifier = Modifier.testTag("home_settings_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = stringResource(R.string.cd_settings),
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(24.dp),
+                        )
                     }
                 }
 

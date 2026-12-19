@@ -46,10 +46,10 @@
         </provider>
 
         <receiver
-            android:name=".CloudedBackupRequestReceiver"
+            android:name=".clouded.CloudedBackupRequestReceiver"
             android:exported="true">
             <intent-filter>
-                <action android:name="com.backupvault.action.REQUEST_BACKUP" />
+                <action android:name="fr.galaxie.clouded.ipc.v3.ACTION_REQUEST_BACKUP" />
             </intent-filter>
         </receiver>
 

@@ -28,12 +28,11 @@ import androidx.navigation.navArgument
 import com.example.data.AppDatabase
 import com.example.data.NotesRepository
 import com.example.data.UserPreferencesRepository
-import com.example.nostr.NostrSyncScheduler
 import com.example.notifications.NoteReminderScheduler
 import com.example.ui.NoteEditorViewModel
 import com.example.ui.NotesViewModel
 import com.example.ui.formatRelativeDateTime
-import com.example.ui.screens.CloudSettingsScreen
+import com.example.ui.components.CloudedFirstLaunchRestoreHost
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.NoteEditorScreen
 import com.example.ui.screens.ProjectNotesScreen
@@ -51,7 +50,6 @@ const val ROUTE_HOME = "home"
 const val ROUTE_PROJECT = "project/{projectId}"
 const val ROUTE_EDITOR = "editor?noteId={noteId}&projectId={projectId}"
 const val ROUTE_SETTINGS = "settings"
-const val ROUTE_SETTINGS_CLOUD = "settings/cloud"
 
 data class NotificationOpenTarget(
     val noteId: Long,
@@ -139,25 +137,13 @@ fun MesIdeeApp(
     }
 
     val navController = rememberNavController()
-    val nostrStatus by notesViewModel.nostrStatus.collectAsStateWithLifecycle()
     val updateStatus by notesViewModel.updateStatus.collectAsStateWithLifecycle()
     val notificationTarget by pendingNotificationTarget.collectAsStateWithLifecycle()
     val toastContext = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(prefs.nostrEnabled, prefs.syncFrequency) {
-        NostrSyncScheduler.applySchedule(
-            context = context,
-            nostrEnabled = prefs.nostrEnabled,
-            frequency = prefs.syncFrequency,
-        )
-    }
-
     LaunchedEffect(Unit) {
         NoteReminderScheduler.ensureChannel(context)
-    }
-
-    LaunchedEffect(prefs.lastNostrSyncAt) {
         val reminderNotes = notesViewModel.getNotesWithReminder()
         NoteReminderScheduler.syncAll(context, reminderNotes)
     }
@@ -175,16 +161,13 @@ fun MesIdeeApp(
         onConsumeNotificationTarget()
     }
 
-    LaunchedEffect(nostrStatus.lastMessage) {
-        val msg = nostrStatus.lastMessage
-        if (msg != null && navController.currentDestination?.route == ROUTE_HOME) {
-            Toast.makeText(toastContext, msg, Toast.LENGTH_SHORT).show()
-            notesViewModel.clearNostrStatusMessage()
-        }
-    }
-
     val availableUpdate = (updateStatus.result as? UpdateCheckResult.UpdateAvailable)
         ?.takeIf { it.latestVersion != prefs.dismissedUpdateVersion }
+
+    CloudedFirstLaunchRestoreHost(
+        viewModel = notesViewModel,
+        completeOnboardingIfBlank = false,
+    )
 
     NavHost(
         navController = navController,
@@ -194,17 +177,12 @@ fun MesIdeeApp(
             val projects by notesViewModel.projectsWithCount.collectAsStateWithLifecycle()
             HomeScreen(
                 pseudo = prefs.pseudo,
-                nostrEnabled = prefs.nostrEnabled,
-                isSyncing = nostrStatus.isSyncing,
                 projects = projects,
                 onProjectClick = { projectId ->
                     navController.navigate("project/$projectId")
                 },
                 onNewNoteClick = {
                     navController.navigate("editor")
-                },
-                onSyncClick = {
-                    notesViewModel.syncToNostrNow(silent = false)
                 },
                 onSettingsClick = {
                     navController.navigate(ROUTE_SETTINGS)
@@ -272,14 +250,6 @@ fun MesIdeeApp(
 
         composable(route = ROUTE_SETTINGS) {
             SettingsScreen(
-                viewModel = notesViewModel,
-                onBackClick = { navController.popBackStack() },
-                onOpenCloudSettings = { navController.navigate(ROUTE_SETTINGS_CLOUD) },
-            )
-        }
-
-        composable(route = ROUTE_SETTINGS_CLOUD) {
-            CloudSettingsScreen(
                 viewModel = notesViewModel,
                 onBackClick = { navController.popBackStack() },
             )
@@ -431,9 +401,7 @@ fun MesIdeeApp(
 
             NoteEditorScreen(
                 viewModel = editorViewModel,
-                onNoteSaved = {
-                    notesViewModel.onNoteSaved()
-                },
+                onNoteSaved = {},
                 onNavigateBack = { navController.popBackStack() },
             )
         }
