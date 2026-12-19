@@ -135,13 +135,11 @@ fun NoteEditorScreen(
 
     val copyAllNoteText: () -> Unit = {
         val cleanTitle = uiState.title.trim()
-        val body = uiState.content.text
-        val fullText = when {
-            cleanTitle.isNotEmpty() && body.isNotBlank() -> "$cleanTitle\n\n$body"
-            cleanTitle.isNotEmpty() -> cleanTitle
-            else -> body
-        }
-        if (fullText.isBlank()) {
+        val fullText = formatNoteTextForClipboard(
+            title = uiState.title,
+            content = uiState.content.text,
+        )
+        if (fullText.isEmpty()) {
             Toast.makeText(
                 context,
                 context.getString(R.string.editor_nothing_to_copy_toast),
@@ -921,5 +919,20 @@ private fun ProjectPickerBottomSheet(
                 }
             }
         }
+    }
+}
+
+internal fun formatNoteTextForClipboard(title: String, content: String): String {
+    val cleanTitle = title.trim()
+    val cleanBody = content
+        .lines()
+        .dropWhile { it.isBlank() }
+        .dropLastWhile { it.isBlank() }
+        .joinToString("\n")
+        .trimEnd()
+    return when {
+        cleanTitle.isNotEmpty() && cleanBody.isNotEmpty() -> "$cleanTitle\n\n$cleanBody"
+        cleanTitle.isNotEmpty() -> cleanTitle
+        else -> cleanBody
     }
 }
