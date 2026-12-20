@@ -17,6 +17,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,15 +82,23 @@ object ProjectImageHelper {
         }
     }
 
+    private fun cacheKey(base64: String): String =
+        "${base64.length}_${base64.hashCode()}"
+
+    fun getCachedBitmap(base64: String): ImageBitmap? {
+        if (base64.isBlank()) return null
+        return bitmapCache.get(cacheKey(base64))
+    }
+
     fun decodeBase64(base64: String): ImageBitmap? {
         if (base64.isBlank()) return null
-        val cacheKey = "${base64.length}_${base64.hashCode()}"
-        bitmapCache.get(cacheKey)?.let { return it }
+        val key = cacheKey(base64)
+        bitmapCache.get(key)?.let { return it }
         return try {
             val bytes = Base64.decode(base64, Base64.NO_WRAP)
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
             val imageBitmap = bitmap.asImageBitmap()
-            bitmapCache.put(cacheKey, imageBitmap)
+            bitmapCache.put(key, imageBitmap)
             imageBitmap
         } catch (_: Exception) {
             null
@@ -148,8 +158,17 @@ fun ProjectAvatar(
     iconSize: Dp = 24.dp,
     modifier: Modifier = Modifier,
 ) {
-    val imageBitmap = remember(imageBase64) {
-        ProjectImageHelper.decodeBase64(imageBase64)
+    val cachedBitmap = remember(imageBase64) {
+        ProjectImageHelper.getCachedBitmap(imageBase64)
+    }
+    val imageBitmap by produceState(initialValue = cachedBitmap, key1 = imageBase64) {
+        if (imageBase64.isBlank()) {
+            value = null
+        } else if (value == null) {
+            value = withContext(Dispatchers.Default) {
+                ProjectImageHelper.decodeBase64(imageBase64)
+            }
+        }
     }
     Box(
         modifier = modifier
@@ -164,9 +183,10 @@ fun ProjectAvatar(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (imageBitmap != null) {
+        val decodedBitmap = imageBitmap
+        if (decodedBitmap != null) {
             Image(
-                bitmap = imageBitmap,
+                bitmap = decodedBitmap,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

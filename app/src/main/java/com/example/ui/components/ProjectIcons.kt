@@ -50,11 +50,13 @@ object ProjectIcons {
         ProjectIconOption("calendar", "Agenda", Icons.Outlined.Event),
     )
 
+    private val iconMap: Map<String, ImageVector> = options.associate { it.key to it.icon }
+
     fun resolve(iconKey: String, isDefaultOther: Boolean): ImageVector {
         if (iconKey.isBlank()) {
             return if (isDefaultOther) Icons.Outlined.Folder else Icons.Rounded.FolderSpecial
         }
-        return options.firstOrNull { it.key == iconKey }?.icon
+        return iconMap[iconKey]
             ?: if (isDefaultOther) Icons.Outlined.Folder else Icons.Rounded.FolderSpecial
     }
 }

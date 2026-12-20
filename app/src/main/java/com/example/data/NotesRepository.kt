@@ -16,9 +16,22 @@ class NotesRepository(private val dao: NotesDao) {
 
     suspend fun getNoteById(noteId: Long): NoteEntity? = dao.getNoteById(noteId)
 
+    @Volatile
+    private var cachedOtherProjectId: Long? = null
+
     suspend fun ensureOtherProject(): ProjectEntity {
-        dao.getDefaultOtherProject()?.let { return it }
-        dao.getProjectByName(DEFAULT_OTHER_PROJECT_NAME)?.let { return it }
+        cachedOtherProjectId?.let { cachedId ->
+            dao.getProjectById(cachedId)?.let { return it }
+            cachedOtherProjectId = null
+        }
+        dao.getDefaultOtherProject()?.let {
+            cachedOtherProjectId = it.id
+            return it
+        }
+        dao.getProjectByName(DEFAULT_OTHER_PROJECT_NAME)?.let {
+            cachedOtherProjectId = it.id
+            return it
+        }
         val now = System.currentTimeMillis()
         val id = dao.insertProject(
             ProjectEntity(
@@ -28,6 +41,7 @@ class NotesRepository(private val dao: NotesDao) {
                 updatedAt = now,
             )
         )
+        cachedOtherProjectId = id
         return ProjectEntity(
             id = id,
             name = DEFAULT_OTHER_PROJECT_NAME,
@@ -149,6 +163,9 @@ class NotesRepository(private val dao: NotesDao) {
     suspend fun getNotesWithReminder(): List<NoteEntity> = dao.getNotesWithReminder()
 
     suspend fun deleteProject(projectId: Long) {
+        if (cachedOtherProjectId == projectId) {
+            cachedOtherProjectId = null
+        }
         dao.deleteProjectById(projectId)
     }
 

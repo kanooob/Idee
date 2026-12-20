@@ -88,17 +88,33 @@ fun WelcomeScreen(
     var pseudo by remember { mutableStateOf("") }
     var pseudoError by remember { mutableStateOf<String?>(null) }
 
-    var availability by remember { mutableStateOf(CloudedVaultClient.checkAvailability(context)) }
-    var pinnedCert by remember { mutableStateOf(CloudedVaultClient.getPinnedCertSha256(context)) }
+    var availability by remember {
+        mutableStateOf(
+            com.example.clouded.CloudedAvailability(
+                isInstalled = false,
+                supportsConnect = false,
+                supportsDeposit = false,
+                supportsFetch = false,
+            )
+        )
+    }
+    var pinnedCert by remember { mutableStateOf<String?>(null) }
     var statusBanner by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var isBusy by remember { mutableStateOf(false) }
 
     val refreshCloudedState: () -> Unit = {
-        availability = CloudedVaultClient.checkAvailability(context)
-        pinnedCert = CloudedVaultClient.getPinnedCertSha256(context)
+        scope.launch {
+            val (nextAvailability, nextPinned) = withContext(Dispatchers.IO) {
+                CloudedVaultClient.checkAvailability(context) to
+                    CloudedVaultClient.getPinnedCertSha256(context)
+            }
+            availability = nextAvailability
+            pinnedCert = nextPinned
+        }
     }
 
     DisposableEffect(lifecycleOwner, context) {
+        refreshCloudedState()
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 refreshCloudedState()

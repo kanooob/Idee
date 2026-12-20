@@ -61,17 +61,22 @@ fun CloudedFirstLaunchRestoreHost(
     var errorDialogMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        if (CloudedVaultClient.hasCompletedInitialRestoreCheck(context)) {
-            return@LaunchedEffect
+        val shouldPrompt = withContext(Dispatchers.IO) {
+            if (CloudedVaultClient.hasCompletedInitialRestoreCheck(context)) {
+                return@withContext false
+            }
+            val availability = CloudedVaultClient.checkAvailability(context)
+            if (!availability.isInstalled || !availability.supportsFetch) {
+                return@withContext false
+            }
+            if (viewModel.hasAnyLocalNotes()) {
+                CloudedVaultClient.markInitialRestoreCheckDone(context)
+                false
+            } else {
+                true
+            }
         }
-        val availability = CloudedVaultClient.checkAvailability(context)
-        if (!availability.isInstalled || !availability.supportsFetch) {
-            return@LaunchedEffect
-        }
-        val hasNotes = withContext(Dispatchers.IO) { viewModel.hasAnyLocalNotes() }
-        if (hasNotes) {
-            CloudedVaultClient.markInitialRestoreCheckDone(context)
-        } else {
+        if (shouldPrompt) {
             shouldShowPrompt = true
         }
     }

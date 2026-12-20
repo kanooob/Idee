@@ -13,6 +13,8 @@ import com.example.data.UserPreferences
 import com.example.data.UserPreferencesRepository
 import com.example.update.GitHubUpdateChecker
 import com.example.update.UpdateCheckResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -59,10 +61,11 @@ class NotesViewModel(
     val updateStatus: StateFlow<UpdateStatusUi> = _updateStatus.asStateFlow()
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.ensureOtherProject()
             val prefs = prefsRepository.preferences.first()
             if (prefs.onboardingCompleted && prefs.autoUpdateEnabled) {
+                delay(2_500L)
                 checkForAppUpdate(silent = true)
             }
         }

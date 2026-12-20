@@ -3,8 +3,6 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,12 +32,10 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.Autorenew
-import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,13 +49,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import com.example.ui.components.CloudedBackupSection
 import com.example.ui.components.CustomTimePickerDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,23 +73,17 @@ import com.example.notifications.NoteReminderScheduler
 import com.example.ui.NotesViewModel
 import com.example.update.GitHubUpdateChecker
 import com.example.update.UpdateCheckResult
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     viewModel: NotesViewModel,
     onBackClick: () -> Unit,
+    onOpenDataMenu: () -> Unit,
 ) {
     val prefs by viewModel.userPreferences.collectAsStateWithLifecycle()
     val updateStatus by viewModel.updateStatus.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val currentPrefs = prefs
 
     var showPseudoDialog by remember { mutableStateOf(false) }
@@ -107,81 +95,6 @@ fun SettingsScreen(
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)))
         } catch (_: Exception) {
             Toast.makeText(context, "Impossible d'ouvrir le navigateur", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    val createJsonLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json"),
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                try {
-                    val jsonContent = viewModel.buildJsonExport()
-                    withContext(Dispatchers.IO) {
-                        context.contentResolver.openOutputStream(uri)?.use { stream ->
-                            stream.write(jsonContent.toByteArray(Charsets.UTF_8))
-                        }
-                    }
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.settings_export_success),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                } catch (_: Exception) {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.settings_export_error),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }
-            }
-        }
-    }
-
-    val openJsonLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                try {
-                    val rawJson = withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)
-                            ?.use { it.readText() }
-                    }
-                    if (rawJson.isNullOrBlank()) {
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.settings_import_error),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                        return@launch
-                    }
-                    viewModel.importFromJson(rawJson)
-                        .onSuccess { importedCount ->
-                            val msg = if (importedCount > 0) {
-                                context.getString(R.string.settings_import_success, importedCount)
-                            } else {
-                                context.getString(R.string.settings_import_uptodate)
-                            }
-                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                            val reminderNotes = viewModel.getNotesWithReminder()
-                            NoteReminderScheduler.syncAll(context, reminderNotes)
-                        }
-                        .onFailure {
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.settings_import_error),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                } catch (_: Exception) {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.settings_import_error),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }
-            }
         }
     }
 
@@ -362,46 +275,13 @@ fun SettingsScreen(
 
                     SettingsGroup(title = stringResource(R.string.settings_group_data)) {
                         SettingsActionRow(
-                            icon = Icons.Outlined.Download,
-                            title = stringResource(R.string.settings_export_json_button),
-                            subtitle = stringResource(R.string.settings_export_json_desc),
-                            testTag = "settings_export_json_button",
-                            onClick = {
-                                val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                                createJsonLauncher.launch("mes_idee_$stamp.json")
-                            },
-                        )
-                        SettingsDivider()
-                        SettingsActionRow(
-                            icon = Icons.Outlined.UploadFile,
-                            title = stringResource(R.string.settings_import_json_button),
-                            subtitle = stringResource(R.string.settings_import_json_desc),
-                            testTag = "settings_import_json_button",
-                            onClick = {
-                                openJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                            },
-                        )
-                        SettingsDivider()
-                        SettingsActionRow(
-                            icon = Icons.Outlined.Share,
-                            title = stringResource(R.string.settings_share_json_button),
-                            subtitle = stringResource(R.string.settings_share_json_desc),
-                            testTag = "settings_share_json_button",
-                            onClick = {
-                                scope.launch {
-                                    val jsonContent = viewModel.buildJsonExport()
-                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "application/json"
-                                        putExtra(Intent.EXTRA_SUBJECT, "Mes Idée - Export JSON")
-                                        putExtra(Intent.EXTRA_TEXT, jsonContent)
-                                    }
-                                    context.startActivity(Intent.createChooser(sendIntent, "Partager JSON"))
-                                }
-                            },
+                            icon = Icons.Outlined.CloudSync,
+                            title = stringResource(R.string.settings_data_menu_title),
+                            subtitle = stringResource(R.string.settings_data_menu_desc),
+                            testTag = "settings_data_menu_row",
+                            onClick = onOpenDataMenu,
                         )
                     }
-
-                    CloudedBackupSection(viewModel = viewModel)
 
                     SettingsGroup(title = stringResource(R.string.settings_group_app)) {
                         Row(

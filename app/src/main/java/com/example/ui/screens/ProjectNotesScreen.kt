@@ -334,7 +334,13 @@ private fun NoteFrameCard(
 ) {
     val excerpt = remember(note.content) { markdownExcerpt(note.content, maxLines = 6) }
     val hasTitle = note.title.isNotBlank()
-    val hasActiveReminder = note.reminderAt != null && note.reminderAt > System.currentTimeMillis()
+    val hasActiveReminder = remember(note.reminderAt) {
+        note.reminderAt != null && note.reminderAt > System.currentTimeMillis()
+    }
+    val updatedAtLabel = remember(note.updatedAt) { formatRelativeDateTime(note.updatedAt) }
+    val reminderLabel = remember(note.reminderAt) {
+        note.reminderAt?.let { formatRelativeDateTime(it) }
+    }
     val borderColor = if (note.isNotDone) {
         MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
     } else {
@@ -435,7 +441,7 @@ private fun NoteFrameCard(
                                     modifier = Modifier.size(13.dp),
                                 )
                                 Text(
-                                    text = formatRelativeDateTime(note.reminderAt),
+                                    text = reminderLabel.orEmpty(),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     maxLines = 1,
@@ -450,7 +456,7 @@ private fun NoteFrameCard(
             Spacer(modifier = Modifier.height(2.dp))
 
             Text(
-                text = formatRelativeDateTime(note.updatedAt),
+                text = updatedAtLabel,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 maxLines = 1,

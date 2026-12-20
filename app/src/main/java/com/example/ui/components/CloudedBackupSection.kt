@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.CloudOff
@@ -32,10 +32,13 @@ import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -91,11 +94,21 @@ fun CloudedBackupSection(
     val scope = rememberCoroutineScope()
     val userPrefs by viewModel.userPreferences.collectAsStateWithLifecycle()
 
-    var availability by remember { mutableStateOf(CloudedVaultClient.checkAvailability(context)) }
-    var pinnedCert by remember { mutableStateOf(CloudedVaultClient.getPinnedCertSha256(context)) }
-    var lastBackupAt by remember { mutableLongStateOf(CloudedVaultClient.getLastBackupAt(context)) }
+    var availability by remember {
+        mutableStateOf(
+            com.example.clouded.CloudedAvailability(
+                isInstalled = false,
+                supportsConnect = false,
+                supportsDeposit = false,
+                supportsFetch = false,
+            )
+        )
+    }
+    var pinnedCert by remember { mutableStateOf<String?>(null) }
+    var lastBackupAt by remember { mutableLongStateOf(0L) }
 
     var isWorking by remember { mutableStateOf(false) }
+    var activeAction by remember { mutableStateOf<String?>(null) }
     var activeRequestIsListOnly by remember { mutableStateOf(false) }
     var pendingTempArtifact by remember { mutableStateOf<BackupArtifact?>(null) }
     var backupListToShow by remember { mutableStateOf<List<String>?>(null) }
@@ -103,9 +116,18 @@ fun CloudedBackupSection(
     var showUnpairDialog by remember { mutableStateOf(false) }
 
     val refreshCloudedState: () -> Unit = {
-        availability = CloudedVaultClient.checkAvailability(context)
-        pinnedCert = CloudedVaultClient.getPinnedCertSha256(context)
-        lastBackupAt = CloudedVaultClient.getLastBackupAt(context)
+        scope.launch {
+            val snapshot = withContext(Dispatchers.IO) {
+                Triple(
+                    CloudedVaultClient.checkAvailability(context),
+                    CloudedVaultClient.getPinnedCertSha256(context),
+                    CloudedVaultClient.getLastBackupAt(context),
+                )
+            }
+            availability = snapshot.first
+            pinnedCert = snapshot.second
+            lastBackupAt = snapshot.third
+        }
     }
 
     val lastBackupLabel = remember(lastBackupAt) {
@@ -117,6 +139,7 @@ fun CloudedBackupSection(
     }
 
     DisposableEffect(lifecycleOwner, context) {
+        refreshCloudedState()
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 refreshCloudedState()
@@ -132,6 +155,7 @@ fun CloudedBackupSection(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         isWorking = false
+        activeAction = null
         when (val outcome = CloudedVaultClient.parseConnectResult(context, result.resultCode, result.data)) {
             is CloudedConnectResult.Connected -> {
                 pinnedCert = outcome.certSha256
@@ -159,6 +183,7 @@ fun CloudedBackupSection(
         pendingTempArtifact = null
         CloudedVaultClient.cleanupTempFile(context, artifactToDelete?.file)
         isWorking = false
+        activeAction = null
 
         when (val outcome = CloudedVaultClient.parseDepositResult(context, result.resultCode, result.data)) {
             is CloudedDepositResult.Deposited -> {
@@ -245,6 +270,7 @@ fun CloudedBackupSection(
                     } finally {
                         CloudedVaultClient.cleanupTempFile(context, tempFile)
                         isWorking = false
+                        activeAction = null
                     }
                 }
             }
@@ -252,6 +278,7 @@ fun CloudedBackupSection(
                 pinnedCert = outcome.certSha256
                 CloudedVaultClient.markInitialRestoreCheckDone(context)
                 isWorking = false
+                activeAction = null
                 Toast.makeText(
                     context,
                     context.getString(R.string.settings_clouded_restore_empty),
@@ -261,6 +288,7 @@ fun CloudedBackupSection(
             is CloudedFetchResult.BackupList -> {
                 pinnedCert = outcome.certSha256
                 isWorking = false
+                activeAction = null
                 if (outcome.backups.isEmpty()) {
                     showEmptyListDialog = true
                 } else {
@@ -269,6 +297,7 @@ fun CloudedBackupSection(
             }
             is CloudedFetchResult.Error -> {
                 isWorking = false
+                activeAction = null
                 val msg = CloudedVaultClient.formatErrorMessage(
                     context = context,
                     errorCode = outcome.errorCode,
@@ -289,12 +318,14 @@ fun CloudedBackupSection(
         } else if (!isWorking) {
             try {
                 isWorking = true
+                activeAction = "connect"
                 val intent = CloudedVaultClient.buildConnectIntent(
                     appName = context.getString(R.string.app_name),
                 )
                 connectLauncher.launch(intent)
             } catch (_: ActivityNotFoundException) {
                 isWorking = false
+                activeAction = null
                 refreshCloudedState()
                 Toast.makeText(
                     context,
@@ -303,6 +334,7 @@ fun CloudedBackupSection(
                 ).show()
             } catch (_: Exception) {
                 isWorking = false
+                activeAction = null
                 Toast.makeText(
                     context,
                     context.getString(R.string.clouded_err_internal),
@@ -322,6 +354,7 @@ fun CloudedBackupSection(
         } else if (!isWorking) {
             scope.launch {
                 isWorking = true
+                activeAction = "deposit"
                 var artifact: BackupArtifact? = null
                 try {
                     val jsonContent = viewModel.buildJsonExport()
@@ -343,6 +376,7 @@ fun CloudedBackupSection(
                     CloudedVaultClient.cleanupTempFile(context, artifact?.file)
                     refreshCloudedState()
                     isWorking = false
+                    activeAction = null
                     Toast.makeText(
                         context,
                         context.getString(R.string.settings_clouded_not_installed_toast),
@@ -352,6 +386,7 @@ fun CloudedBackupSection(
                     pendingTempArtifact = null
                     CloudedVaultClient.cleanupTempFile(context, artifact?.file)
                     isWorking = false
+                    activeAction = null
                     Toast.makeText(
                         context,
                         context.getString(R.string.settings_clouded_export_error),
@@ -372,6 +407,7 @@ fun CloudedBackupSection(
         } else if (!isWorking) {
             try {
                 isWorking = true
+                activeAction = if (listOnly) "list" else "restore"
                 activeRequestIsListOnly = listOnly
                 val intent = CloudedVaultClient.buildFetchIntent(
                     targetFilename = targetFilename,
@@ -381,6 +417,7 @@ fun CloudedBackupSection(
                 fetchLauncher.launch(intent)
             } catch (_: ActivityNotFoundException) {
                 isWorking = false
+                activeAction = null
                 activeRequestIsListOnly = false
                 refreshCloudedState()
                 Toast.makeText(
@@ -390,6 +427,7 @@ fun CloudedBackupSection(
                 ).show()
             } catch (_: Exception) {
                 isWorking = false
+                activeAction = null
                 activeRequestIsListOnly = false
                 Toast.makeText(
                     context,
@@ -479,85 +517,238 @@ fun CloudedBackupSection(
             )
         }
 
-        CloudedActionRow(
-            icon = Icons.Outlined.Link,
-            title = stringResource(R.string.settings_clouded_connect_button),
-            subtitle = when {
-                isPaired -> stringResource(
-                    R.string.settings_clouded_cert_pinned,
-                    pinnedCert.orEmpty().take(12),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SettingsIconBadge(
+                    icon = if (isPaired) Icons.Outlined.Shield else Icons.Outlined.Link,
+                    containerColor = if (availability.isReady) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    tint = if (availability.isReady) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
-                lastBackupLabel != null -> stringResource(
-                    R.string.settings_clouded_last_backup,
-                    lastBackupLabel,
-                )
-                else -> stringResource(R.string.settings_clouded_connect_desc)
-            },
-            enabled = canConnect,
-            isLoading = false,
-            trailing = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (isPaired) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_clouded_paired_badge),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isPaired) {
+                            stringResource(
+                                R.string.settings_clouded_cert_pinned,
+                                pinnedCert.orEmpty().take(12),
                             )
-                        }
+                        } else {
+                            stringResource(R.string.settings_clouded_connect_desc)
+                        },
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (lastBackupLabel != null) {
+                        Text(
+                            text = stringResource(
+                                R.string.settings_clouded_last_backup,
+                                lastBackupLabel,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
+                }
+                if (availability.isReady) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (isPaired) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                    ) {
+                        Text(
+                            text = if (isPaired) {
+                                stringResource(R.string.settings_clouded_paired_badge)
+                            } else {
+                                stringResource(R.string.settings_clouded_unpaired_badge)
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = if (isPaired) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = launchDeposit,
+                    enabled = canDeposit,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_clouded_export_button"),
+                ) {
+                    if (activeAction == "deposit") {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.Archive,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.settings_clouded_export_button),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-            },
-            testTag = "settings_clouded_connect_button",
-            onClick = launchConnect,
-        )
-        SettingsDivider()
-        CloudedActionRow(
-            icon = Icons.Outlined.Archive,
-            title = stringResource(R.string.settings_clouded_export_button),
-            subtitle = lastBackupLabel?.let {
-                stringResource(R.string.settings_clouded_last_backup, it)
-            } ?: stringResource(R.string.settings_clouded_export_desc),
-            enabled = canDeposit,
-            isLoading = isWorking && pendingTempArtifact != null,
-            testTag = "settings_clouded_export_button",
-            onClick = launchDeposit,
-        )
-        SettingsDivider()
-        CloudedActionRow(
-            icon = Icons.Outlined.Restore,
-            title = stringResource(R.string.settings_clouded_restore_button),
-            subtitle = stringResource(R.string.settings_clouded_restore_desc),
-            enabled = canFetch,
-            isLoading = false,
-            testTag = "settings_clouded_restore_button",
-            onClick = { launchFetch(false, null) },
-        )
-        SettingsDivider()
-        CloudedActionRow(
-            icon = Icons.Outlined.History,
-            title = stringResource(R.string.settings_clouded_list_button),
-            subtitle = stringResource(R.string.settings_clouded_list_desc),
-            enabled = canFetch,
-            isLoading = false,
-            testTag = "settings_clouded_list_button",
-            onClick = { launchFetch(true, null) },
-        )
+
+                FilledTonalButton(
+                    onClick = { launchFetch(false, null) },
+                    enabled = canFetch,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_clouded_restore_button"),
+                ) {
+                    if (activeAction == "restore") {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.Restore,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.settings_clouded_restore_button),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = launchConnect,
+                    enabled = canConnect,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_clouded_connect_button"),
+                ) {
+                    if (activeAction == "connect") {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.Link,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isPaired) {
+                            stringResource(R.string.settings_clouded_reconnect_button)
+                        } else {
+                            stringResource(R.string.settings_clouded_connect_button)
+                        },
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = { launchFetch(true, null) },
+                    enabled = canFetch,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_clouded_list_button"),
+                ) {
+                    if (activeAction == "list") {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.History,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.settings_clouded_list_button),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
         SettingsDivider()
         val autoBackupEnabled = userPrefs?.autoCloudedBackupAfterNote ?: false
         val canToggleAutoBackup = availability.isInstalled && availability.supportsDeposit
@@ -613,16 +804,36 @@ fun CloudedBackupSection(
         }
 
         if (isPaired) {
-            SettingsDivider()
-            CloudedActionRow(
-                icon = Icons.Outlined.LinkOff,
-                title = stringResource(R.string.settings_clouded_unpair_button),
-                subtitle = stringResource(R.string.settings_clouded_unpair_desc),
-                enabled = !isWorking,
-                isLoading = false,
-                testTag = "settings_clouded_unpair_button",
-                onClick = { showUnpairDialog = true },
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
             )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(
+                    onClick = { showUnpairDialog = true },
+                    enabled = !isWorking,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_clouded_unpair_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.LinkOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.settings_clouded_unpair_button),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
         }
 
         if (availability.isReady) {
@@ -760,75 +971,5 @@ fun CloudedBackupSection(
                 }
             },
         )
-    }
-}
-
-@Composable
-private fun CloudedActionRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    enabled: Boolean,
-    isLoading: Boolean,
-    trailing: (@Composable () -> Unit)? = null,
-    testTag: String,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .alpha(if (enabled || isLoading) 1f else 0.5f)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SettingsIconBadge(
-            icon = icon,
-            containerColor = if (enabled || isLoading) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-            tint = if (enabled || isLoading) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-        )
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        if (isLoading) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                strokeWidth = 2.dp,
-            )
-        } else if (trailing != null) {
-            trailing()
-        } else {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
-        }
     }
 }

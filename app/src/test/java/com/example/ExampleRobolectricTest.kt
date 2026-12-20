@@ -258,4 +258,73 @@ class ExampleRobolectricTest {
         assertEquals(7, nextDayCal.get(java.util.Calendar.HOUR_OF_DAY))
         assertEquals(15, nextDayCal.get(java.util.Calendar.MINUTE))
     }
+
+    @Test
+    fun `clipboard formatter preserves line breaks between first and last text character`() {
+        assertEquals(
+            "Ligne 1\n\n\nLigne 2",
+            com.example.ui.screens.formatNoteTextForClipboard(
+                title = "",
+                content = "\n\nLigne 1\n\n\nLigne 2\n\n",
+            ),
+        )
+        assertEquals(
+            "Titre\n\n\n\nLigne 1\n\nLigne 2",
+            com.example.ui.screens.formatNoteTextForClipboard(
+                title = "  Titre  ",
+                content = "\n\n\nLigne 1\n\nLigne 2\n\n",
+            ),
+        )
+        assertEquals(
+            "Titre\n\nLigne 1\n\nLigne 2",
+            com.example.ui.screens.formatNoteTextForClipboard(
+                title = "Titre",
+                content = "Ligne 1\n\nLigne 2\n",
+            ),
+        )
+        assertEquals(
+            "",
+            com.example.ui.screens.formatNoteTextForClipboard(
+                title = "   \n ",
+                content = "\n\n  \n",
+            ),
+        )
+    }
+
+    @Test
+    fun `sentence caps mode activates on manual newlines and tapped empty lines only`() = runTest {
+        val req = android.text.TextUtils.CAP_MODE_SENTENCES
+
+        // Start of note
+        val startMode = android.text.TextUtils.getCapsMode("", 0, req)
+        assertTrue("Expected uppercase mode at start of note, got $startMode", startMode != 0)
+
+        // After manual Enter key (\n)
+        val afterEnter = "Bonjour tout le monde\n"
+        val enterMode = android.text.TextUtils.getCapsMode(afterEnter, afterEnter.length, req)
+        assertTrue("Expected uppercase mode after manual newline, got $enterMode", enterMode != 0)
+
+        // After tapping an empty line below existing text (jumpToEmptyLine appends \n)
+        val vm = com.example.ui.NoteEditorViewModel(
+            repository = repository,
+            initialNoteId = null,
+            initialProjectId = null,
+        )
+        vm.updateContent(
+            androidx.compose.ui.text.input.TextFieldValue(
+                text = "Une phrase sans point",
+                selection = androidx.compose.ui.text.TextRange(21),
+            ),
+        )
+        vm.jumpToEmptyLine(3)
+        val afterJump = vm.uiState.value.content
+        assertEquals(afterJump.text.length, afterJump.selection.start)
+        val jumpMode = android.text.TextUtils.getCapsMode(afterJump.text, afterJump.selection.start, req)
+        assertTrue("Expected uppercase mode after tapping empty line, got $jumpMode", jumpMode != 0)
+
+        // During automatic visual line wrap (long sentence with no \n)
+        val softWrapped = "Ceci est une phrase très longue qui continue automatiquement sur la ligne suivante "
+        val wrapMode = android.text.TextUtils.getCapsMode(softWrapped, softWrapped.length, req)
+        assertEquals("Expected no uppercase mode on soft-wrapped line", 0, wrapMode)
+    }
 }

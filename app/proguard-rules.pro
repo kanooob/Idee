@@ -19,3 +19,16 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Keep WorkManager CoroutineWorker constructor invoked via reflection
+-keep class com.example.clouded.CloudedBackupWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class * extends androidx.work.CoroutineWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+
+# Keep Room entities & query projection POJOs
+-keep class com.example.data.ProjectEntity { *; }
+-keep class com.example.data.NoteEntity { *; }
+-keep class com.example.data.ProjectWithCount { *; }

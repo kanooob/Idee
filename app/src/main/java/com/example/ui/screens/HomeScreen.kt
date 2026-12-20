@@ -62,32 +62,34 @@ import com.example.ui.components.ProjectEditTarget
 import com.example.ui.components.ProjectOptionsSheet
 import com.example.ui.formatRelativeDateTime
 
+private val FALLBACK_GREETINGS = listOf(
+    "Salut ! Prêt à noter ?",
+    "Bonjour ! Une idée en tête ?",
+    "Bienvenue dans votre espace de notes",
+    "À vos idées !",
+)
+
+private val PSEUDO_GREETINGS = listOf(
+    "Salut %s !",
+    "Bonjour %s",
+    "Coucou %s, prêt à noter ?",
+    "Ravi de vous revoir, %s",
+    "Une idée en tête, %s ?",
+    "Quoi de neuf aujourd'hui, %s ?",
+    "Bonne inspiration, %s !",
+    "À vos notes, %s !",
+    "C'est parti, %s !",
+    "Toujours inspiré, %s ?",
+    "Bienvenue dans vos idées, %s",
+    "On écrit quoi aujourd'hui, %s ?",
+)
+
 private fun pickRandomGreeting(pseudo: String): String {
     val cleanPseudo = pseudo.trim()
     if (cleanPseudo.isEmpty()) {
-        val fallback = listOf(
-            "Salut ! Prêt à noter ?",
-            "Bonjour ! Une idée en tête ?",
-            "Bienvenue dans votre espace de notes",
-            "À vos idées !",
-        )
-        return fallback.random()
+        return FALLBACK_GREETINGS.random()
     }
-    val templates = listOf(
-        "Salut %s !",
-        "Bonjour %s",
-        "Coucou %s, prêt à noter ?",
-        "Ravi de vous revoir, %s",
-        "Une idée en tête, %s ?",
-        "Quoi de neuf aujourd'hui, %s ?",
-        "Bonne inspiration, %s !",
-        "À vos notes, %s !",
-        "C'est parti, %s !",
-        "Toujours inspiré, %s ?",
-        "Bienvenue dans vos idées, %s",
-        "On écrit quoi aujourd'hui, %s ?",
-    )
-    return templates.random().format(cleanPseudo)
+    return PSEUDO_GREETINGS.random().format(cleanPseudo)
 }
 
 @Composable
@@ -410,8 +412,11 @@ private fun ProjectListItem(
                     }
                 }
 
+                val formattedDate = remember(project.updatedAt) {
+                    formatRelativeDateTime(project.updatedAt)
+                }
                 Text(
-                    text = "$countLabel  •  ${formatRelativeDateTime(project.updatedAt)}",
+                    text = "$countLabel  •  $formattedDate",
                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

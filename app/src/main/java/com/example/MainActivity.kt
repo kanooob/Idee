@@ -41,6 +41,7 @@ import com.example.ui.components.CloudedFirstLaunchRestoreHost
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.NoteEditorScreen
 import com.example.ui.screens.ProjectNotesScreen
+import com.example.ui.screens.SettingsDataScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.WelcomeScreen
 import com.example.ui.theme.MesIdeeTheme
@@ -60,6 +61,7 @@ const val ROUTE_HOME = "home"
 const val ROUTE_PROJECT = "project/{projectId}"
 const val ROUTE_EDITOR = "editor?noteId={noteId}&projectId={projectId}"
 const val ROUTE_SETTINGS = "settings"
+const val ROUTE_SETTINGS_DATA = "settings/data"
 
 data class NotificationOpenTarget(
     val noteId: Long,
@@ -113,11 +115,12 @@ fun MesIdeeApp(
     onConsumeNotificationTarget: () -> Unit = {},
 ) {
     val context = LocalContext.current.applicationContext
-    val repository = remember {
-        NotesRepository(AppDatabase.getInstance(context).notesDao())
+    val app = context as? MesIdeeApplication
+    val repository = remember(app) {
+        app?.notesRepository ?: NotesRepository(AppDatabase.getInstance(context).notesDao())
     }
-    val prefsRepository = remember {
-        UserPreferencesRepository(context)
+    val prefsRepository = remember(app) {
+        app?.userPreferencesRepository ?: UserPreferencesRepository(context)
     }
     val notesViewModel: NotesViewModel = viewModel(
         factory = NotesViewModel.provideFactory(
@@ -153,9 +156,13 @@ fun MesIdeeApp(
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
-        NoteReminderScheduler.ensureChannel(context)
-        val reminderNotes = notesViewModel.getNotesWithReminder()
-        NoteReminderScheduler.syncAll(context, reminderNotes)
+        withContext(Dispatchers.IO) {
+            NoteReminderScheduler.ensureChannel(context)
+            val reminderNotes = notesViewModel.getNotesWithReminder()
+            if (reminderNotes.isNotEmpty()) {
+                NoteReminderScheduler.syncAll(context, reminderNotes)
+            }
+        }
     }
 
     LaunchedEffect(notificationTarget) {
@@ -210,40 +217,44 @@ fun MesIdeeApp(
 
     val triggerAutoCloudedBackup: () -> Unit = {
         if (prefs.autoCloudedBackupAfterNote && !isAutoBackupRunning) {
-            val availability = CloudedVaultClient.checkAvailability(context)
-            if (availability.isInstalled && availability.supportsDeposit) {
-                isAutoBackupRunning = true
-                scope.launch {
-                    var artifact: BackupArtifact? = null
-                    try {
-                        val jsonContent = notesViewModel.buildJsonExport()
-                        artifact = withContext(Dispatchers.IO) {
-                            CloudedVaultClient.createBackupZipFile(
-                                context = context,
-                                jsonContent = jsonContent,
-                            )
-                        }
-                        val depositIntent = CloudedVaultClient.buildDepositIntent(
+            isAutoBackupRunning = true
+            scope.launch {
+                val availability = withContext(Dispatchers.IO) {
+                    CloudedVaultClient.checkAvailability(context)
+                }
+                if (!availability.isInstalled || !availability.supportsDeposit) {
+                    isAutoBackupRunning = false
+                    return@launch
+                }
+                var artifact: BackupArtifact? = null
+                try {
+                    val jsonContent = notesViewModel.buildJsonExport()
+                    artifact = withContext(Dispatchers.IO) {
+                        CloudedVaultClient.createBackupZipFile(
                             context = context,
-                            artifact = artifact,
-                            appName = context.getString(R.string.app_name),
+                            jsonContent = jsonContent,
                         )
-                        pendingAutoBackupArtifact = artifact
-                        autoCloudedDepositLauncher.launch(depositIntent)
-                    } catch (_: ActivityNotFoundException) {
-                        pendingAutoBackupArtifact = null
-                        CloudedVaultClient.cleanupTempFile(context, artifact?.file)
-                        isAutoBackupRunning = false
-                    } catch (_: Exception) {
-                        pendingAutoBackupArtifact = null
-                        CloudedVaultClient.cleanupTempFile(context, artifact?.file)
-                        isAutoBackupRunning = false
-                        Toast.makeText(
-                            toastContext,
-                            toastContext.getString(R.string.settings_clouded_export_error),
-                            Toast.LENGTH_SHORT,
-                        ).show()
                     }
+                    val depositIntent = CloudedVaultClient.buildDepositIntent(
+                        context = context,
+                        artifact = artifact,
+                        appName = context.getString(R.string.app_name),
+                    )
+                    pendingAutoBackupArtifact = artifact
+                    autoCloudedDepositLauncher.launch(depositIntent)
+                } catch (_: ActivityNotFoundException) {
+                    pendingAutoBackupArtifact = null
+                    CloudedVaultClient.cleanupTempFile(context, artifact?.file)
+                    isAutoBackupRunning = false
+                } catch (_: Exception) {
+                    pendingAutoBackupArtifact = null
+                    CloudedVaultClient.cleanupTempFile(context, artifact?.file)
+                    isAutoBackupRunning = false
+                    Toast.makeText(
+                        toastContext,
+                        toastContext.getString(R.string.settings_clouded_export_error),
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 }
             }
         }
@@ -335,6 +346,14 @@ fun MesIdeeApp(
 
         composable(route = ROUTE_SETTINGS) {
             SettingsScreen(
+                viewModel = notesViewModel,
+                onBackClick = { navController.popBackStack() },
+                onOpenDataMenu = { navController.navigate(ROUTE_SETTINGS_DATA) },
+            )
+        }
+
+        composable(route = ROUTE_SETTINGS_DATA) {
+            SettingsDataScreen(
                 viewModel = notesViewModel,
                 onBackClick = { navController.popBackStack() },
             )
@@ -501,7 +520,23 @@ fun MesIdeeApp(
             NoteEditorScreen(
                 viewModel = editorViewModel,
                 onNoteSaved = { triggerAutoCloudedBackup() },
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = { targetProjectId ->
+                    if (targetProjectId != null && targetProjectId > 0L) {
+                        val previousEntry = navController.previousBackStackEntry
+                        val prevRoute = previousEntry?.destination?.route
+                        val prevProjectId = previousEntry?.arguments?.getLong("projectId")
+                        if (prevRoute == ROUTE_PROJECT && prevProjectId == targetProjectId) {
+                            navController.popBackStack()
+                        } else {
+                            navController.navigate("project/$targetProjectId") {
+                                popUpTo(ROUTE_HOME) { inclusive = false }
+                                launchSingleTop = true
+                            }
+                        }
+                    } else {
+                        navController.popBackStack()
+                    }
+                },
             )
         }
     }

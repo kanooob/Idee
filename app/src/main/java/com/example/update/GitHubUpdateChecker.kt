@@ -91,11 +91,14 @@ sealed interface UpdateCheckResult {
 }
 
 class GitHubUpdateChecker(
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(7, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build(),
+    client: OkHttpClient? = null,
 ) {
+    private val httpClient: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        client ?: OkHttpClient.Builder()
+            .connectTimeout(7, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
 
     suspend fun checkForUpdate(currentVersionName: String): UpdateCheckResult =
         withContext(Dispatchers.IO) {
@@ -109,7 +112,7 @@ class GitHubUpdateChecker(
                     .header("User-Agent", "MesIdee-Android/$currentVersionName")
                     .build()
 
-                client.newCall(request).execute().use { response ->
+                httpClient.newCall(request).execute().use { response ->
                     when {
                         response.isSuccessful -> {
                             val body = response.body?.string().orEmpty()
@@ -170,7 +173,7 @@ class GitHubUpdateChecker(
             .build()
 
         return try {
-            client.newCall(req).execute().use { response ->
+            httpClient.newCall(req).execute().use { response ->
                 if (!response.isSuccessful) {
                     return UpdateCheckResult.NoReleasesYet(
                         currentVersion = currentVersionName,

@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -72,6 +73,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -92,6 +94,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -113,7 +117,7 @@ import com.example.ui.markdown.MarkdownDocument
 fun NoteEditorScreen(
     viewModel: NoteEditorViewModel,
     onNoteSaved: () -> Unit,
-    onNavigateBack: () -> Unit,
+    onNavigateBack: (targetProjectId: Long?) -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val projects by viewModel.allProjects.collectAsStateWithLifecycle()
@@ -127,6 +131,14 @@ fun NoteEditorScreen(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
     var justCopied by remember { mutableStateOf(false) }
+    var pendingEmptyLineFocus by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(pendingEmptyLineFocus) {
+        if (pendingEmptyLineFocus > 0) {
+            contentFocusRequester.requestFocus()
+            keyboardController?.show()
+        }
+    }
 
     LaunchedEffect(justCopied) {
         if (justCopied) {
@@ -172,7 +184,7 @@ fun NoteEditorScreen(
     }
 
     val handleExit = { showToast: Boolean ->
-        viewModel.saveAndExit { savedProjectName ->
+        viewModel.saveAndExit { savedProjectName, resolvedProjectId ->
             if (savedProjectName != null) {
                 onNoteSaved()
                 if (showToast) {
@@ -183,7 +195,7 @@ fun NoteEditorScreen(
                     ).show()
                 }
             }
-            onNavigateBack()
+            onNavigateBack(resolvedProjectId)
         }
     }
 
@@ -510,15 +522,6 @@ fun NoteEditorScreen(
                     }
                 }
 
-                if (uiState.selectedProjectId == null && !uiState.isPreviewMode) {
-                    Text(
-                        text = stringResource(R.string.editor_project_fallback_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 10.dp),
-                    )
-                }
-
                 if (uiState.isPreviewMode) {
                     Text(
                         text = uiState.title.ifBlank {
@@ -548,12 +551,21 @@ fun NoteEditorScreen(
                         )
                     }
                 } else {
+                    val sentenceKeyboardOptions = remember {
+                        KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            autoCorrectEnabled = true,
+                            keyboardType = KeyboardType.Text,
+                        )
+                    }
+
                     BasicTextField(
                         value = uiState.title,
                         onValueChange = viewModel::updateTitle,
                         textStyle = MaterialTheme.typography.headlineMedium.copy(
                             color = MaterialTheme.colorScheme.onSurface,
                         ),
+                        keyboardOptions = sentenceKeyboardOptions,
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -636,6 +648,7 @@ fun NoteEditorScreen(
                             value = uiState.content,
                             onValueChange = viewModel::updateContent,
                             textStyle = noteTextStyle,
+                            keyboardOptions = sentenceKeyboardOptions,
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                             onTextLayout = { contentTextLayout = it },
                             modifier = Modifier
@@ -666,8 +679,7 @@ fun NoteEditorScreen(
                                         val extraLines = ((tapOffset.y / effectiveStepPx.coerceAtLeast(20f)).toInt() + 1)
                                             .coerceIn(1, 50)
                                         viewModel.jumpToEmptyLine(extraLines)
-                                        contentFocusRequester.requestFocus()
-                                        keyboardController?.show()
+                                        pendingEmptyLineFocus++
                                     }
                                 }
                                 .testTag("editor_empty_lines_tap_area"),
@@ -1002,16 +1014,39 @@ private fun ProjectPickerBottomSheet(
 }
 
 internal fun formatNoteTextForClipboard(title: String, content: String): String {
-    val cleanTitle = title.trim()
-    val cleanBody = content
+    val normalizedTitle = title.replace("\r\n", "\n").replace('\r', '\n')
+    val normalizedContent = content.replace("\r\n", "\n").replace('\r', '\n')
+
+    val hasTitle = normalizedTitle.isNotBlank()
+    val hasContent = normalizedContent.isNotBlank()
+
+    if (!hasTitle && !hasContent) return ""
+
+    val cleanTitle = normalizedTitle.trim()
+    val cleanBody = normalizedContent
         .lines()
         .dropWhile { it.isBlank() }
         .dropLastWhile { it.isBlank() }
         .joinToString("\n")
         .trimEnd()
+
     return when {
-        cleanTitle.isNotEmpty() && cleanBody.isNotEmpty() -> "$cleanTitle\n\n$cleanBody"
-        cleanTitle.isNotEmpty() -> cleanTitle
+        hasTitle && hasContent -> {
+            val trailingTitleNewlines = normalizedTitle
+                .substring(normalizedTitle.indexOfLast { !it.isWhitespace() } + 1)
+                .count { it == '\n' }
+            val leadingContentNewlines = normalizedContent
+                .substring(0, normalizedContent.indexOfFirst { !it.isWhitespace() })
+                .count { it == '\n' }
+            val totalExtraNewlines = trailingTitleNewlines + leadingContentNewlines
+            val separator = if (totalExtraNewlines > 0) {
+                "\n".repeat(totalExtraNewlines + 1)
+            } else {
+                "\n\n"
+            }
+            "$cleanTitle$separator$cleanBody"
+        }
+        hasTitle -> cleanTitle
         else -> cleanBody
     }
 }

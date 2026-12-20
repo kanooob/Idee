@@ -61,8 +61,7 @@ class NoteEditorViewModel(
         )
 
     init {
-        viewModelScope.launch {
-            repository.ensureOtherProject()
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             if (initialNoteId != null && initialNoteId > 0L) {
                 val note = repository.getNoteById(initialNoteId)
                 if (note != null) {
@@ -303,27 +302,29 @@ class NoteEditorViewModel(
         }
     }
 
-    fun saveAndExit(onFinished: (savedProjectName: String?) -> Unit) {
+    fun saveAndExit(onFinished: (savedProjectName: String?, resolvedProjectId: Long?) -> Unit) {
         val state = _uiState.value
         val hasContent = state.title.isNotBlank() || state.content.text.isNotBlank()
         if (!hasContent && state.noteId == null) {
-            onFinished(null)
+            onFinished(null, state.selectedProjectId)
             return
         }
         if (!state.hasUnsavedChanges && state.noteId != null) {
-            onFinished(null)
+            onFinished(null, state.selectedProjectId)
             return
         }
         viewModelScope.launch {
             val savedProjectName = persistCurrentDraft()
-            onFinished(savedProjectName)
+            onFinished(savedProjectName, _uiState.value.selectedProjectId)
         }
     }
 
-    fun deleteNote(onDeleted: () -> Unit) {
-        val id = _uiState.value.noteId
+    fun deleteNote(onDeleted: (projectId: Long?) -> Unit) {
+        val state = _uiState.value
+        val id = state.noteId
+        val projectId = state.selectedProjectId
         if (id == null || id <= 0L) {
-            onDeleted()
+            onDeleted(projectId)
             return
         }
         viewModelScope.launch {
@@ -331,7 +332,7 @@ class NoteEditorViewModel(
                 repository.deleteNote(id)
             }
             _uiState.update { it.copy(hasUnsavedChanges = false) }
-            onDeleted()
+            onDeleted(projectId)
         }
     }
 

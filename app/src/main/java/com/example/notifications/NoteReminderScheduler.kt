@@ -24,7 +24,11 @@ object NoteReminderScheduler {
     const val EXTRA_PROJECT_ID = "extra_project_id"
     const val ACTION_SHOW_REMINDER = "fr.galaxie.idee.ACTION_SHOW_REMINDER"
 
+    @Volatile
+    private var channelEnsured = false
+
     fun ensureChannel(context: Context) {
+        if (channelEnsured) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val existing = manager.getNotificationChannel(CHANNEL_ID)
@@ -41,6 +45,7 @@ object NoteReminderScheduler {
                 manager.createNotificationChannel(channel)
             }
         }
+        channelEnsured = true
     }
 
     fun needsRuntimeNotificationPermission(context: Context): Boolean =

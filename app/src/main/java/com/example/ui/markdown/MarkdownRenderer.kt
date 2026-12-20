@@ -50,6 +50,8 @@ sealed interface MarkdownBlock {
     data object Divider : MarkdownBlock
 }
 
+private val NUMBERED_LIST_REGEX = Regex("""^(\d+)\.\s+(.*)$""")
+
 fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
     if (raw.isBlank()) return emptyList()
     val lines = raw.lines()
@@ -102,7 +104,7 @@ fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
                 blocks.add(MarkdownBlock.Quote(trimmed.removePrefix("> ")))
             }
             else -> {
-                val numberedMatch = Regex("""^(\d+)\.\s+(.*)$""").matchEntire(trimmed)
+                val numberedMatch = NUMBERED_LIST_REGEX.matchEntire(trimmed)
                 if (numberedMatch != null) {
                     blocks.add(
                         MarkdownBlock.NumberedItem(
@@ -239,8 +241,11 @@ fun MarkdownDocument(
                         2 -> MaterialTheme.typography.titleLarge
                         else -> MaterialTheme.typography.titleMedium
                     }
+                    val formatted = remember(block.text, codeBg, codeFg) {
+                        markdownInlineAnnotatedString(block.text, codeBg, codeFg)
+                    }
                     Text(
-                        text = markdownInlineAnnotatedString(block.text, codeBg, codeFg),
+                        text = formatted,
                         style = style,
                         color = onSurface,
                         softWrap = true,
@@ -250,8 +255,11 @@ fun MarkdownDocument(
                     )
                 }
                 is MarkdownBlock.Paragraph -> {
+                    val formatted = remember(block.text, codeBg, codeFg) {
+                        markdownInlineAnnotatedString(block.text, codeBg, codeFg)
+                    }
                     Text(
-                        text = markdownInlineAnnotatedString(block.text, codeBg, codeFg),
+                        text = formatted,
                         style = MaterialTheme.typography.bodyLarge,
                         color = onSurface,
                         softWrap = true,
