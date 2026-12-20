@@ -172,6 +172,13 @@ class NotesViewModel(
         }
     }
 
+    fun updateNoteNotDone(noteId: Long, isNotDone: Boolean, onDone: (NoteEntity?) -> Unit = {}) {
+        viewModelScope.launch {
+            val updated = repository.updateNoteNotDone(noteId, isNotDone)
+            onDone(updated)
+        }
+    }
+
     fun deleteNote(noteId: Long, onDeleted: () -> Unit = {}) {
         viewModelScope.launch {
             repository.deleteNote(noteId)
@@ -198,6 +205,12 @@ class NotesViewModel(
     fun updateReminderTime(hour: Int, minute: Int) {
         viewModelScope.launch {
             prefsRepository.updateReminderTime(hour, minute)
+        }
+    }
+
+    fun setAutoCloudedBackupAfterNote(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setAutoCloudedBackupAfterNote(enabled)
         }
     }
 

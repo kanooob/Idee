@@ -1,12 +1,15 @@
 package com.example
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,8 +17,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -39,12 +44,17 @@ import com.example.ui.screens.ProjectNotesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.WelcomeScreen
 import com.example.ui.theme.MesIdeeTheme
+import com.example.clouded.BackupArtifact
+import com.example.clouded.CloudedDepositResult
+import com.example.clouded.CloudedVaultClient
 import com.example.update.GitHubUpdateChecker
 import com.example.update.UpdateCheckResult
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 const val ROUTE_HOME = "home"
 const val ROUTE_PROJECT = "project/{projectId}"
@@ -163,6 +173,81 @@ fun MesIdeeApp(
 
     val availableUpdate = (updateStatus.result as? UpdateCheckResult.UpdateAvailable)
         ?.takeIf { it.latestVersion != prefs.dismissedUpdateVersion }
+
+    var pendingAutoBackupArtifact by remember { mutableStateOf<BackupArtifact?>(null) }
+    var isAutoBackupRunning by remember { mutableStateOf(false) }
+
+    val autoCloudedDepositLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val artifactToDelete = pendingAutoBackupArtifact
+        pendingAutoBackupArtifact = null
+        CloudedVaultClient.cleanupTempFile(context, artifactToDelete?.file)
+        isAutoBackupRunning = false
+
+        when (val outcome = CloudedVaultClient.parseDepositResult(context, result.resultCode, result.data)) {
+            is CloudedDepositResult.Deposited -> {
+                CloudedVaultClient.recordLastBackupAt(context)
+                val msg = if (!outcome.filename.isNullOrBlank()) {
+                    toastContext.getString(R.string.settings_clouded_export_success, outcome.filename)
+                } else {
+                    toastContext.getString(R.string.settings_clouded_export_success_no_name)
+                }
+                Toast.makeText(toastContext, msg, Toast.LENGTH_SHORT).show()
+            }
+            is CloudedDepositResult.Error -> {
+                if (!outcome.errorCode.isNullOrBlank() || !outcome.errorMessage.isNullOrBlank()) {
+                    val msg = CloudedVaultClient.formatErrorMessage(
+                        context = toastContext,
+                        errorCode = outcome.errorCode,
+                        errorMessage = outcome.errorMessage,
+                    )
+                    Toast.makeText(toastContext, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    val triggerAutoCloudedBackup: () -> Unit = {
+        if (prefs.autoCloudedBackupAfterNote && !isAutoBackupRunning) {
+            val availability = CloudedVaultClient.checkAvailability(context)
+            if (availability.isInstalled && availability.supportsDeposit) {
+                isAutoBackupRunning = true
+                scope.launch {
+                    var artifact: BackupArtifact? = null
+                    try {
+                        val jsonContent = notesViewModel.buildJsonExport()
+                        artifact = withContext(Dispatchers.IO) {
+                            CloudedVaultClient.createBackupZipFile(
+                                context = context,
+                                jsonContent = jsonContent,
+                            )
+                        }
+                        val depositIntent = CloudedVaultClient.buildDepositIntent(
+                            context = context,
+                            artifact = artifact,
+                            appName = context.getString(R.string.app_name),
+                        )
+                        pendingAutoBackupArtifact = artifact
+                        autoCloudedDepositLauncher.launch(depositIntent)
+                    } catch (_: ActivityNotFoundException) {
+                        pendingAutoBackupArtifact = null
+                        CloudedVaultClient.cleanupTempFile(context, artifact?.file)
+                        isAutoBackupRunning = false
+                    } catch (_: Exception) {
+                        pendingAutoBackupArtifact = null
+                        CloudedVaultClient.cleanupTempFile(context, artifact?.file)
+                        isAutoBackupRunning = false
+                        Toast.makeText(
+                            toastContext,
+                            toastContext.getString(R.string.settings_clouded_export_error),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            }
+        }
+    }
 
     CloudedFirstLaunchRestoreHost(
         viewModel = notesViewModel,
@@ -331,6 +416,20 @@ fun MesIdeeApp(
                         ).show()
                     }
                 },
+                onToggleNoteNotDone = { noteId, isNotDone ->
+                    notesViewModel.updateNoteNotDone(noteId, isNotDone) {
+                        val msgRes = if (isNotDone) {
+                            R.string.note_marked_not_done_toast
+                        } else {
+                            R.string.note_marked_done_toast
+                        }
+                        Toast.makeText(
+                            toastContext,
+                            toastContext.getString(msgRes),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
                 onScheduleNoteReminder = { note, triggerAtMillis ->
                     notesViewModel.updateNoteReminder(note.id, triggerAtMillis) {
                         NoteReminderScheduler.schedule(
@@ -401,7 +500,7 @@ fun MesIdeeApp(
 
             NoteEditorScreen(
                 viewModel = editorViewModel,
-                onNoteSaved = {},
+                onNoteSaved = { triggerAutoCloudedBackup() },
                 onNavigateBack = { navController.popBackStack() },
             )
         }

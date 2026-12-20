@@ -11,7 +11,9 @@ import kotlinx.coroutines.flow.Flow
 interface NotesDao {
     @Query(
         """
-        SELECT p.id, p.name, p.iconKey, p.imageBase64, p.isDefaultOther, p.createdAt, p.updatedAt, COUNT(n.id) AS noteCount
+        SELECT p.id, p.name, p.iconKey, p.imageBase64, p.isDefaultOther, p.createdAt, p.updatedAt,
+               COUNT(n.id) AS noteCount,
+               COALESCE(SUM(CASE WHEN n.reminderAt IS NOT NULL AND n.reminderAt > (strftime('%s','now') * 1000) THEN 1 ELSE 0 END), 0) AS activeReminderCount
         FROM projects p
         LEFT JOIN notes n ON p.id = n.projectId
         GROUP BY p.id
@@ -67,6 +69,9 @@ interface NotesDao {
 
     @Query("UPDATE notes SET reminderAt = :reminderAt, updatedAt = :timestamp WHERE id = :noteId")
     suspend fun updateNoteReminder(noteId: Long, reminderAt: Long?, timestamp: Long)
+
+    @Query("UPDATE notes SET isNotDone = :isNotDone, updatedAt = :timestamp WHERE id = :noteId")
+    suspend fun updateNoteNotDone(noteId: Long, isNotDone: Boolean, timestamp: Long)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNote(note: NoteEntity): Long

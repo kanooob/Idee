@@ -138,6 +138,14 @@ class NotesRepository(private val dao: NotesDao) {
         return note.copy(reminderAt = reminderAt, updatedAt = now)
     }
 
+    suspend fun updateNoteNotDone(noteId: Long, isNotDone: Boolean): NoteEntity? {
+        val note = dao.getNoteById(noteId) ?: return null
+        val now = System.currentTimeMillis()
+        dao.updateNoteNotDone(noteId, isNotDone, now)
+        dao.touchProject(note.projectId, now)
+        return note.copy(isNotDone = isNotDone, updatedAt = now)
+    }
+
     suspend fun getNotesWithReminder(): List<NoteEntity> = dao.getNotesWithReminder()
 
     suspend fun deleteProject(projectId: Long) {
@@ -222,6 +230,7 @@ class NotesRepository(private val dao: NotesDao) {
                         title = remoteNote.title,
                         content = remoteNote.content,
                         reminderAt = remoteNote.reminderAt,
+                        isNotDone = remoteNote.isNotDone,
                         createdAt = remoteNote.createdAt,
                         updatedAt = remoteNote.updatedAt,
                     )
@@ -234,6 +243,7 @@ class NotesRepository(private val dao: NotesDao) {
                         title = remoteNote.title,
                         content = remoteNote.content,
                         reminderAt = remoteNote.reminderAt,
+                        isNotDone = remoteNote.isNotDone,
                         updatedAt = remoteNote.updatedAt,
                     )
                 )

@@ -22,7 +22,7 @@ object JsonBackupSerializer {
         val root = JSONObject().apply {
             put("app", "Mes Idée")
             put("package", "fr.galaxie.idee")
-            put("schemaVersion", 2)
+            put("schemaVersion", 3)
             put("appVersion", appVersion)
             put("exportedAt", exportedAt)
             put("pseudo", pseudo)
@@ -53,6 +53,9 @@ object JsonBackupSerializer {
                         put("content", n.content)
                         if (n.reminderAt != null && n.reminderAt > 0L) {
                             put("reminderAt", n.reminderAt)
+                        }
+                        if (n.isNotDone) {
+                            put("isNotDone", true)
                         }
                         put("createdAt", n.createdAt)
                         put("updatedAt", n.updatedAt)
@@ -105,6 +108,7 @@ object JsonBackupSerializer {
                     title = obj.optString("title", ""),
                     content = obj.optString("content", ""),
                     reminderAt = rawReminder,
+                    isNotDone = obj.optBoolean("isNotDone", false),
                     createdAt = obj.optLong("createdAt", exportedAt),
                     updatedAt = obj.optLong("updatedAt", exportedAt),
                 )

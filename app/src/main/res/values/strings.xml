@@ -20,8 +20,11 @@
     <string name="cd_more_options">Plus d\'options</string>
     <string name="cd_open_project">Ouvrir le projet</string>
     <string name="cd_edit_project">Modifier le projet</string>
+    <string name="cd_project_has_reminder">Ce projet contient un rappel programmé</string>
     <string name="project_empty_title">Aucune note dans ce projet</string>
     <string name="project_empty_hint">Appuyez sur + pour ajouter une note Markdown ici.</string>
+    <string name="project_not_done_count_one">1 non fait</string>
+    <string name="project_not_done_count_many">%1$d non faits</string>
     <string name="project_options_title">Options du projet</string>
     <string name="project_options_name_label">Nom du projet</string>
     <string name="project_options_save_name">Renommer</string>
@@ -64,6 +67,11 @@
 
     <string name="note_option_open">Ouvrir la note</string>
     <string name="note_option_rename">Renommer</string>
+    <string name="note_option_mark_not_done">Marquer comme non fait</string>
+    <string name="note_option_mark_done">Marquer comme fait</string>
+    <string name="note_not_done_badge">Non fait</string>
+    <string name="note_marked_not_done_toast">Note marquée comme non faite</string>
+    <string name="note_marked_done_toast">Note marquée comme faite</string>
     <string name="note_option_remind_later">Choisir quand notifier</string>
     <string name="note_option_remind_subtitle">Par défaut à %1$s</string>
     <string name="note_option_cancel_reminder">Supprimer le rappel</string>
@@ -180,6 +188,9 @@
     <string name="settings_clouded_list_title">Sauvegardes Clouded</string>
     <string name="settings_clouded_list_empty">Aucune sauvegarde disponible pour Mes Idée dans Clouded.</string>
     <string name="settings_clouded_not_installed_toast">Clouded (fr.galaxie.clouded) n\'est pas installé sur cet appareil</string>
+    <string name="settings_clouded_auto_backup_title">Sauvegarde auto après une note</string>
+    <string name="settings_clouded_auto_backup_desc">Envoyer automatiquement une sauvegarde vers Clouded après l\'enregistrement d\'une note</string>
+    <string name="settings_clouded_auto_backup_requires_app">Installez Clouded pour activer la sauvegarde automatique</string>
     <string name="settings_clouded_auto_hint">Protocole Clouded IPC v3 : les sauvegardes automatiques en arrière-plan vérifient la preuve d\'identité, la signature épinglée et l\'expiration avant tout envoi.</string>
     <string name="settings_clouded_action_ok">OK</string>
     <string name="settings_clouded_action_reset">Réinitialiser</string>

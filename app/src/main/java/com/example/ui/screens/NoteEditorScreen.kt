@@ -37,11 +37,13 @@ import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.PendingActions
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
@@ -364,6 +366,49 @@ fun NoteEditorScreen(
                         )
 
                         DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (uiState.isNotDone) {
+                                        stringResource(R.string.note_option_mark_done)
+                                    } else {
+                                        stringResource(R.string.note_option_mark_not_done)
+                                    },
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (uiState.isNotDone) {
+                                        Icons.Outlined.CheckCircleOutline
+                                    } else {
+                                        Icons.Outlined.PendingActions
+                                    },
+                                    contentDescription = null,
+                                    tint = if (uiState.isNotDone) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.tertiary
+                                    },
+                                )
+                            },
+                            onClick = {
+                                showTopMenu = false
+                                viewModel.toggleNotDone { markedNotDone ->
+                                    val msgRes = if (markedNotDone) {
+                                        R.string.note_marked_not_done_toast
+                                    } else {
+                                        R.string.note_marked_done_toast
+                                    }
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(msgRes),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                            modifier = Modifier.testTag("editor_toggle_not_done_button"),
+                        )
+
+                        DropdownMenuItem(
                             text = { Text(stringResource(R.string.cd_save_note)) },
                             leadingIcon = {
                                 Icon(
@@ -431,6 +476,40 @@ fun NoteEditorScreen(
                     .verticalScroll(verticalScroll)
                     .padding(horizontal = 20.dp, vertical = 16.dp),
             ) {
+                if (uiState.isNotDone) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f),
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f),
+                        ),
+                        modifier = Modifier
+                            .padding(bottom = 10.dp)
+                            .testTag("editor_not_done_chip"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.PendingActions,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.note_not_done_badge),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
+                    }
+                }
+
                 if (uiState.selectedProjectId == null && !uiState.isPreviewMode) {
                     Text(
                         text = stringResource(R.string.editor_project_fallback_hint),

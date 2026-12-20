@@ -32,6 +32,7 @@ data class NoteEditorUiState(
     val selectedProjectImageBase64: String = "",
     val selectedProjectIsDefaultOther: Boolean = false,
     val isPreviewMode: Boolean = false,
+    val isNotDone: Boolean = false,
     val isLoaded: Boolean = false,
     val hasUnsavedChanges: Boolean = false,
     val isSaving: Boolean = false,
@@ -79,6 +80,7 @@ class NoteEditorViewModel(
                             selectedProjectIconKey = project?.iconKey ?: "",
                             selectedProjectImageBase64 = project?.imageBase64 ?: "",
                             selectedProjectIsDefaultOther = project?.isDefaultOther ?: false,
+                            isNotDone = note.isNotDone,
                             isLoaded = true,
                             hasUnsavedChanges = false,
                         )
@@ -192,6 +194,21 @@ class NoteEditorViewModel(
 
     fun togglePreviewMode() {
         _uiState.update { it.copy(isPreviewMode = !it.isPreviewMode) }
+    }
+
+    fun toggleNotDone(onToggled: (Boolean) -> Unit = {}) {
+        val currentState = _uiState.value
+        val newValue = !currentState.isNotDone
+        val existingId = currentState.noteId
+        _uiState.update { it.copy(isNotDone = newValue) }
+        if (existingId != null && existingId > 0L) {
+            viewModelScope.launch {
+                repository.updateNoteNotDone(existingId, newValue)
+                onToggled(newValue)
+            }
+        } else {
+            onToggled(newValue)
+        }
     }
 
     fun insertMarkdownSnippet(prefix: String, suffix: String = "", linePrefix: Boolean = false) {
@@ -333,6 +350,9 @@ class NoteEditorViewModel(
                 title = resolvedTitle,
                 content = state.content.text,
             )
+            if (saved.isNotDone != state.isNotDone) {
+                repository.updateNoteNotDone(saved.id, state.isNotDone)
+            }
             val resolvedProject = repository.getProjectById(saved.projectId)
             val resolvedName = resolvedProject?.name ?: NotesRepository.DEFAULT_OTHER_PROJECT_NAME
             _uiState.update {

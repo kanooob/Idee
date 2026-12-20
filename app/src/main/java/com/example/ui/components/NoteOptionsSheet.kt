@@ -24,10 +24,12 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.AlarmOff
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Nightlight
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.PendingActions
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -70,6 +72,7 @@ fun NoteOptionsSheet(
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
     onRename: (String) -> Unit,
+    onToggleNotDone: (Boolean) -> Unit,
     onScheduleReminder: (Long) -> Unit,
     onCancelReminder: () -> Unit,
     onDelete: () -> Unit,
@@ -145,6 +148,33 @@ fun NoteOptionsSheet(
                 modifier = Modifier.padding(bottom = 4.dp),
             )
 
+            if (note.isNotDone) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PendingActions,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.note_not_done_badge),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.tertiary,
+                        )
+                    }
+                }
+            }
+
             if (activeReminder != null) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -196,6 +226,29 @@ fun NoteOptionsSheet(
                         label = stringResource(R.string.note_option_rename),
                         testTag = "note_option_rename",
                         onClick = { showRenameDialog = true },
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    )
+                    NoteOptionRow(
+                        icon = if (note.isNotDone) {
+                            Icons.Outlined.CheckCircleOutline
+                        } else {
+                            Icons.Outlined.PendingActions
+                        },
+                        label = if (note.isNotDone) {
+                            stringResource(R.string.note_option_mark_done)
+                        } else {
+                            stringResource(R.string.note_option_mark_not_done)
+                        },
+                        tint = if (note.isNotDone) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.tertiary
+                        },
+                        testTag = "note_option_toggle_not_done",
+                        onClick = { onToggleNotDone(!note.isNotDone) },
                     )
                     HorizontalDivider(
                         modifier = Modifier.padding(horizontal = 16.dp),

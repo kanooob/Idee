@@ -23,6 +23,7 @@ data class NoteEntity(
     val title: String,
     val content: String,
     val reminderAt: Long? = null,
+    val isNotDone: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
 )

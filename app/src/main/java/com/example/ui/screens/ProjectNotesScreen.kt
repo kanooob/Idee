@@ -6,6 +6,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.PendingActions
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -75,6 +78,7 @@ fun ProjectNotesScreen(
     onUpdateProjectImage: (projectId: Long, imageBase64: String) -> Unit,
     onDeleteProject: (projectId: Long) -> Unit,
     onRenameNote: (noteId: Long, newTitle: String) -> Unit,
+    onToggleNoteNotDone: (noteId: Long, isNotDone: Boolean) -> Unit,
     onScheduleNoteReminder: (note: NoteEntity, triggerAtMillis: Long) -> Unit,
     onCancelNoteReminder: (noteId: Long) -> Unit,
     onDeleteNote: (noteId: Long) -> Unit,
@@ -83,6 +87,12 @@ fun ProjectNotesScreen(
         0 -> stringResource(R.string.project_notes_count_zero)
         1 -> stringResource(R.string.project_notes_count_one)
         else -> stringResource(R.string.project_notes_count_many, notes.size)
+    }
+    val notDoneCount = remember(notes) { notes.count { it.isNotDone } }
+    val subtitleLabel = when (notDoneCount) {
+        0 -> countLabel
+        1 -> "$countLabel  •  ${stringResource(R.string.project_not_done_count_one)}"
+        else -> "$countLabel  •  ${stringResource(R.string.project_not_done_count_many, notDoneCount)}"
     }
     var showProjectOptions by remember { mutableStateOf(false) }
     var selectedNoteForOptions by remember { mutableStateOf<NoteEntity?>(null) }
@@ -157,9 +167,15 @@ fun ProjectNotesScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = countLabel,
+                        text = subtitleLabel,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (notDoneCount > 0) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
@@ -289,6 +305,10 @@ fun ProjectNotesScreen(
                 selectedNoteForOptions = null
                 onRenameNote(activeNote.id, newTitle)
             },
+            onToggleNotDone = { isNotDone ->
+                selectedNoteForOptions = null
+                onToggleNoteNotDone(activeNote.id, isNotDone)
+            },
             onScheduleReminder = { triggerAt ->
                 selectedNoteForOptions = null
                 onScheduleNoteReminder(activeNote, triggerAt)
@@ -305,7 +325,7 @@ fun ProjectNotesScreen(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun NoteFrameCard(
     note: NoteEntity,
@@ -315,11 +335,16 @@ private fun NoteFrameCard(
     val excerpt = remember(note.content) { markdownExcerpt(note.content, maxLines = 6) }
     val hasTitle = note.title.isNotBlank()
     val hasActiveReminder = note.reminderAt != null && note.reminderAt > System.currentTimeMillis()
+    val borderColor = if (note.isNotDone) {
+        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
 
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(if (note.isNotDone) 1.5.dp else 1.dp, borderColor),
         tonalElevation = 1.dp,
         modifier = Modifier
             .fillMaxWidth()
@@ -358,29 +383,66 @@ private fun NoteFrameCard(
                 )
             }
 
-            if (hasActiveReminder) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+            if (note.isNotDone || hasActiveReminder) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.NotificationsActive,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Text(
-                            text = formatRelativeDateTime(note.reminderAt),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    if (note.isNotDone) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f),
+                            modifier = Modifier.testTag("note_not_done_badge_${note.id}"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.PendingActions,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.note_not_done_badge),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+
+                    if (hasActiveReminder) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = formatRelativeDateTime(note.reminderAt),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
             }

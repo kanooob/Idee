@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Link
@@ -36,6 +37,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -60,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.clouded.BackupArtifact
 import com.example.clouded.CloudedConnectResult
@@ -86,6 +89,7 @@ fun CloudedBackupSection(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val userPrefs by viewModel.userPreferences.collectAsStateWithLifecycle()
 
     var availability by remember { mutableStateOf(CloudedVaultClient.checkAvailability(context)) }
     var pinnedCert by remember { mutableStateOf(CloudedVaultClient.getPinnedCertSha256(context)) }
@@ -554,6 +558,59 @@ fun CloudedBackupSection(
             testTag = "settings_clouded_list_button",
             onClick = { launchFetch(true, null) },
         )
+        SettingsDivider()
+        val autoBackupEnabled = userPrefs?.autoCloudedBackupAfterNote ?: false
+        val canToggleAutoBackup = availability.isInstalled && availability.supportsDeposit
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .alpha(if (canToggleAutoBackup || autoBackupEnabled) 1f else 0.5f)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SettingsIconBadge(
+                icon = Icons.Outlined.CloudUpload,
+                containerColor = if (canToggleAutoBackup || autoBackupEnabled) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                tint = if (canToggleAutoBackup || autoBackupEnabled) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.settings_clouded_auto_backup_title),
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = if (canToggleAutoBackup) {
+                        stringResource(R.string.settings_clouded_auto_backup_desc)
+                    } else {
+                        stringResource(R.string.settings_clouded_auto_backup_requires_app)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Switch(
+                checked = autoBackupEnabled,
+                enabled = canToggleAutoBackup || autoBackupEnabled,
+                onCheckedChange = { enabled ->
+                    viewModel.setAutoCloudedBackupAfterNote(enabled)
+                },
+                modifier = Modifier.testTag("settings_clouded_auto_backup_switch"),
+            )
+        }
 
         if (isPaired) {
             SettingsDivider()

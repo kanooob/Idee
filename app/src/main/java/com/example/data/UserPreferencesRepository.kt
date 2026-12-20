@@ -22,6 +22,7 @@ data class UserPreferences(
     val autoUpdateEnabled: Boolean = true,
     val reminderHour: Int = 9,
     val reminderMinute: Int = 0,
+    val autoCloudedBackupAfterNote: Boolean = false,
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -33,6 +34,7 @@ class UserPreferencesRepository(private val context: Context) {
         val AUTO_UPDATE_ENABLED = booleanPreferencesKey("auto_update_enabled")
         val REMINDER_HOUR = intPreferencesKey("reminder_hour")
         val REMINDER_MINUTE = intPreferencesKey("reminder_minute")
+        val AUTO_CLOUDED_BACKUP_AFTER_NOTE = booleanPreferencesKey("auto_clouded_backup_after_note")
     }
 
     val preferences: Flow<UserPreferences> = context.userPreferencesDataStore.data.map { prefs ->
@@ -43,6 +45,7 @@ class UserPreferencesRepository(private val context: Context) {
             autoUpdateEnabled = prefs[Keys.AUTO_UPDATE_ENABLED] ?: true,
             reminderHour = (prefs[Keys.REMINDER_HOUR] ?: 9).coerceIn(0, 23),
             reminderMinute = (prefs[Keys.REMINDER_MINUTE] ?: 0).coerceIn(0, 59),
+            autoCloudedBackupAfterNote = prefs[Keys.AUTO_CLOUDED_BACKUP_AFTER_NOTE] ?: false,
         )
     }
 
@@ -75,6 +78,12 @@ class UserPreferencesRepository(private val context: Context) {
         context.userPreferencesDataStore.edit { prefs ->
             prefs[Keys.REMINDER_HOUR] = hour.coerceIn(0, 23)
             prefs[Keys.REMINDER_MINUTE] = minute.coerceIn(0, 59)
+        }
+    }
+
+    suspend fun setAutoCloudedBackupAfterNote(enabled: Boolean) {
+        context.userPreferencesDataStore.edit { prefs ->
+            prefs[Keys.AUTO_CLOUDED_BACKUP_AFTER_NOTE] = enabled
         }
     }
 }

@@ -9,4 +9,5 @@ data class ProjectWithCount(
     val createdAt: Long,
     val updatedAt: Long,
     val noteCount: Int,
+    val activeReminderCount: Int = 0,
 )
