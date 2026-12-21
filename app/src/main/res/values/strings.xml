@@ -46,10 +46,14 @@
     <string name="editor_preview_empty">Aucun contenu Markdown à afficher pour le moment.</string>
     <string name="editor_untitled_note">Note sans titre</string>
     <string name="picker_title">Enregistrer dans un projet</string>
-    <string name="picker_new_project_label">Nouveau projet</string>
+    <string name="picker_new_project_label">Chercher ou créer</string>
     <string name="picker_new_project_placeholder">Nom du projet…</string>
     <string name="picker_create_button">Créer</string>
+    <string name="picker_clear_search">Effacer la recherche</string>
     <string name="picker_existing_header">Projets existants</string>
+    <string name="picker_existing_header_count">Projets existants (%1$d)</string>
+    <string name="picker_search_empty_title">Aucun projet trouvé pour « %1$s »</string>
+    <string name="picker_search_empty_hint">Appuyez sur Créer pour ajouter ce projet.</string>
     <string name="delete_note_dialog_title">Supprimer cette note ?</string>
     <string name="delete_note_dialog_body">Cette action est définitive.</string>
     <string name="action_cancel">Annuler</string>

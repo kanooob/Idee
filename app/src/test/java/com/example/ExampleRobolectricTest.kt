@@ -327,4 +327,30 @@ class ExampleRobolectricTest {
         val wrapMode = android.text.TextUtils.getCapsMode(softWrapped, softWrapped.length, req)
         assertEquals("Expected no uppercase mode on soft-wrapped line", 0, wrapMode)
     }
+
+    @Test
+    fun `project picker filter is case and accent insensitive and prioritizes prefix matches`() {
+        val projects = listOf(
+            com.example.data.ProjectEntity(id = 1L, name = "Autres", isDefaultOther = true, createdAt = 1L, updatedAt = 1L),
+            com.example.data.ProjectEntity(id = 2L, name = "Mes idées rapides", isDefaultOther = false, createdAt = 2L, updatedAt = 2L),
+            com.example.data.ProjectEntity(id = 3L, name = "Idées voyage", isDefaultOther = false, createdAt = 3L, updatedAt = 3L),
+            com.example.data.ProjectEntity(id = 4L, name = "Travail", isDefaultOther = false, createdAt = 4L, updatedAt = 4L),
+        )
+
+        assertEquals(
+            listOf(1L, 2L, 3L, 4L),
+            com.example.ui.screens.filterProjectsByQuery(projects, "   ").map { it.id },
+        )
+        assertEquals(
+            listOf(3L, 2L),
+            com.example.ui.screens.filterProjectsByQuery(projects, "idee").map { it.id },
+        )
+        assertEquals(
+            listOf(3L, 2L),
+            com.example.ui.screens.filterProjectsByQuery(projects, "IDÉ").map { it.id },
+        )
+        assertTrue(
+            com.example.ui.screens.filterProjectsByQuery(projects, "cuisine").isEmpty(),
+        )
+    }
 }

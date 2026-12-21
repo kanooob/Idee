@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -48,10 +49,12 @@ import androidx.compose.material.icons.outlined.PendingActions
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FormatBold
 import androidx.compose.material.icons.rounded.FormatItalic
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -94,6 +97,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -111,6 +115,8 @@ import com.example.ui.NoteEditorViewModel
 import com.example.ui.components.ProjectAvatar
 import com.example.ui.formatRelativeDateTime
 import com.example.ui.markdown.MarkdownDocument
+import java.text.Normalizer
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -708,6 +714,7 @@ fun NoteEditorScreen(
                     showProjectSheet = false
                 }
             },
+            onClearError = viewModel::clearProjectError,
         )
     }
 
@@ -865,9 +872,21 @@ private fun ProjectPickerBottomSheet(
     onDismiss: () -> Unit,
     onSelectProject: (ProjectEntity) -> Unit,
     onCreateProject: (String) -> Unit,
+    onClearError: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var newProjectName by remember { mutableStateOf("") }
+    var projectQuery by remember { mutableStateOf("") }
+    val trimmedQuery = projectQuery.trim()
+    val filteredProjects = remember(projects, trimmedQuery) {
+        filterProjectsByQuery(projects, trimmedQuery)
+    }
+    val exactMatch = remember(projects, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) {
+            null
+        } else {
+            projects.firstOrNull { it.name.trim().equals(trimmedQuery, ignoreCase = true) }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -893,19 +912,69 @@ private fun ProjectPickerBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 OutlinedTextField(
-                    value = newProjectName,
-                    onValueChange = { newProjectName = it },
+                    value = projectQuery,
+                    onValueChange = { updated ->
+                        projectQuery = updated
+                        if (errorMessage != null) onClearError()
+                    },
                     label = { Text(stringResource(R.string.picker_new_project_label)) },
                     placeholder = { Text(stringResource(R.string.picker_new_project_placeholder)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    },
+                    trailingIcon = if (projectQuery.isNotEmpty()) {
+                        {
+                            IconButton(
+                                onClick = {
+                                    projectQuery = ""
+                                    if (errorMessage != null) onClearError()
+                                },
+                                modifier = Modifier.testTag("clear_project_query_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.picker_clear_search),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
                     singleLine = true,
                     isError = errorMessage != null,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (exactMatch != null) {
+                                onSelectProject(exactMatch)
+                            } else if (trimmedQuery.isNotEmpty()) {
+                                onCreateProject(trimmedQuery)
+                            }
+                        },
+                    ),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("new_project_name_input"),
                 )
 
                 Button(
-                    onClick = { onCreateProject(newProjectName) },
+                    onClick = {
+                        if (exactMatch != null) {
+                            onSelectProject(exactMatch)
+                        } else {
+                            onCreateProject(projectQuery)
+                        }
+                    },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
@@ -930,80 +999,119 @@ private fun ProjectPickerBottomSheet(
             }
 
             Text(
-                text = stringResource(R.string.picker_existing_header),
+                text = if (trimmedQuery.isEmpty()) {
+                    stringResource(R.string.picker_existing_header)
+                } else {
+                    stringResource(R.string.picker_existing_header_count, filteredProjects.size)
+                },
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp),
             )
 
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 320.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(
-                    items = projects,
-                    key = { it.id },
-                ) { project ->
-                    val isSelected = project.id == selectedProjectId
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.background
-                        },
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
-                            },
-                        ),
+            if (trimmedQuery.isNotEmpty() && filteredProjects.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("picker_empty_search_state"),
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { onSelectProject(project) }
-                            .testTag("picker_project_item_${project.id}"),
+                            .padding(horizontal = 16.dp, vertical = 18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Row(
+                        Text(
+                            text = stringResource(R.string.picker_search_empty_title, trimmedQuery),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = stringResource(R.string.picker_search_empty_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(
+                        items = filteredProjects,
+                        key = { it.id },
+                    ) { project ->
+                        val isSelected = project.id == selectedProjectId
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.background
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                },
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onSelectProject(project) }
+                                .testTag("picker_project_item_${project.id}"),
                         ) {
-                            ProjectAvatar(
-                                iconKey = project.iconKey,
-                                imageBase64 = project.imageBase64,
-                                isDefaultOther = project.isDefaultOther,
-                                size = 34.dp,
-                                cornerRadius = 10.dp,
-                                iconSize = 19.dp,
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = project.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                ProjectAvatar(
+                                    iconKey = project.iconKey,
+                                    imageBase64 = project.imageBase64,
+                                    isDefaultOther = project.isDefaultOther,
+                                    size = 34.dp,
+                                    cornerRadius = 10.dp,
+                                    iconSize = 19.dp,
                                 )
-                                Text(
-                                    text = formatRelativeDateTime(project.updatedAt),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp),
-                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = project.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = formatRelativeDateTime(project.updatedAt),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1011,6 +1119,34 @@ private fun ProjectPickerBottomSheet(
             }
         }
     }
+}
+
+private val COMBINING_DIACRITICS_REGEX = Regex("\\p{Mn}+")
+
+internal fun filterProjectsByQuery(
+    projects: List<ProjectEntity>,
+    query: String,
+): List<ProjectEntity> {
+    val normalizedQuery = normalizeProjectSearchText(query)
+    if (normalizedQuery.isEmpty()) return projects
+
+    val prefixMatches = mutableListOf<ProjectEntity>()
+    val substringMatches = mutableListOf<ProjectEntity>()
+    for (project in projects) {
+        val normalizedName = normalizeProjectSearchText(project.name)
+        when {
+            normalizedName.startsWith(normalizedQuery) -> prefixMatches.add(project)
+            normalizedName.contains(normalizedQuery) -> substringMatches.add(project)
+        }
+    }
+    return prefixMatches + substringMatches
+}
+
+private fun normalizeProjectSearchText(value: String): String {
+    val trimmed = value.trim()
+    if (trimmed.isEmpty()) return ""
+    val decomposed = Normalizer.normalize(trimmed, Normalizer.Form.NFD)
+    return COMBINING_DIACRITICS_REGEX.replace(decomposed, "").lowercase(Locale.ROOT)
 }
 
 internal fun formatNoteTextForClipboard(title: String, content: String): String {
