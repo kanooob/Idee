@@ -133,6 +133,8 @@ fun WelcomeScreen(
         when (val outcome = CloudedVaultClient.parseConnectResult(context, result.resultCode, result.data)) {
             is CloudedConnectResult.Connected -> {
                 pinnedCert = outcome.certSha256
+                val syncStatus = CloudedVaultClient.evaluateRemoteBackupSync(context, outcome.remoteBackup)
+                CloudedVaultClient.recordLastSyncCheck(context, syncStatus)
                 statusBanner = false to context.getString(R.string.settings_clouded_connect_success)
             }
             is CloudedConnectResult.Error -> {
@@ -174,6 +176,13 @@ fun WelcomeScreen(
                             preferredPseudo = pseudo,
                             completeOnboardingIfBlank = true,
                         ).onSuccess { count ->
+                            CloudedVaultClient.recordLastSyncedBackup(
+                                context = context,
+                                sha256Hex = outcome.sha256Hex,
+                                filename = outcome.filename,
+                                sizeBytes = outcome.sizeBytes,
+                                timestampSeconds = outcome.timestampSeconds,
+                            )
                             CloudedVaultClient.markInitialRestoreCheckDone(context)
                             val msg = if (count > 0) {
                                 context.getString(R.string.settings_clouded_restore_success, count)

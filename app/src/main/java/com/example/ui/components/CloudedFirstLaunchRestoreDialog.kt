@@ -107,6 +107,13 @@ fun CloudedFirstLaunchRestoreHost(
                             rawJson = jsonContent,
                             completeOnboardingIfBlank = completeOnboardingIfBlank,
                         ).onSuccess { count ->
+                            CloudedVaultClient.recordLastSyncedBackup(
+                                context = context,
+                                sha256Hex = outcome.sha256Hex,
+                                filename = outcome.filename,
+                                sizeBytes = outcome.sizeBytes,
+                                timestampSeconds = outcome.timestampSeconds,
+                            )
                             CloudedVaultClient.markInitialRestoreCheckDone(context)
                             shouldShowPrompt = false
                             val msg = if (count > 0) {

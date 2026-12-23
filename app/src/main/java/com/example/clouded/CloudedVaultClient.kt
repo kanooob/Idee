@@ -45,8 +45,34 @@ data class BackupArtifact(
     val sizeBytes: Long,
 )
 
+data class CloudedRemoteBackupInfo(
+    val hasBackup: Boolean = false,
+    val filename: String? = null,
+    val sha256Hex: String? = null,
+    val sizeBytes: Long = 0L,
+    val timestampSeconds: Long = 0L,
+    val backupCount: Int = 0,
+    val backupList: List<String> = emptyList(),
+)
+
+enum class CloudedSyncStatus {
+    UP_TO_DATE,
+    OUTDATED,
+    NO_BACKUP,
+    MISSING_REMOTE_SHA256,
+    NO_LOCAL_BASELINE,
+    UNKNOWN;
+
+    val needsFullFetch: Boolean
+        get() = this == OUTDATED || this == MISSING_REMOTE_SHA256 || this == NO_LOCAL_BASELINE
+}
+
 sealed interface CloudedConnectResult {
-    data class Connected(val certSha256: String) : CloudedConnectResult
+    data class Connected(
+        val certSha256: String,
+        val remoteBackup: CloudedRemoteBackupInfo = CloudedRemoteBackupInfo(),
+    ) : CloudedConnectResult
+
     data class Error(val errorCode: String?, val errorMessage: String?) : CloudedConnectResult
 }
 
@@ -56,6 +82,7 @@ sealed interface CloudedDepositResult {
         val sizeBytes: Long,
         val timestampSeconds: Long,
         val certSha256: String,
+        val sha256Hex: String? = null,
     ) : CloudedDepositResult
 
     data class Error(
@@ -85,6 +112,11 @@ sealed interface CloudedFetchResult {
         val certSha256: String,
         val backupCount: Int,
         val backups: List<String>,
+        val remoteBackup: CloudedRemoteBackupInfo = CloudedRemoteBackupInfo(
+            hasBackup = backups.isNotEmpty(),
+            backupCount = backupCount,
+            backupList = backups,
+        ),
     ) : CloudedFetchResult
 
     data class Error(
@@ -184,6 +216,12 @@ object CloudedVaultClient {
     private const val KEY_PINNED_CERT_SHA256 = "pinned_clouded_cert_sha256"
     private const val KEY_INITIAL_RESTORE_CHECK_DONE = "initial_restore_check_done"
     private const val KEY_LAST_BACKUP_AT = "last_backup_at_millis"
+    private const val KEY_LAST_SYNCED_SHA256 = "last_synced_sha256"
+    private const val KEY_LAST_SYNCED_FILENAME = "last_synced_filename"
+    private const val KEY_LAST_SYNCED_SIZE_BYTES = "last_synced_size_bytes"
+    private const val KEY_LAST_SYNCED_TIMESTAMP_SECONDS = "last_synced_timestamp_seconds"
+    private const val KEY_LAST_SYNC_CHECK_AT = "last_sync_check_at_millis"
+    private const val KEY_LAST_CLOUD_STATUS = "last_cloud_status"
 
     private const val BACKUPS_DIR_NAME = "backups"
     private const val ZIP_JSON_ENTRY_NAME = "mes_idee_backup.json"
@@ -210,6 +248,8 @@ object CloudedVaultClient {
     fun clearPairing(context: Context) {
         prefs(context).edit()
             .remove(KEY_PINNED_CERT_SHA256)
+            .remove(KEY_LAST_SYNC_CHECK_AT)
+            .remove(KEY_LAST_CLOUD_STATUS)
             .apply()
     }
 
@@ -227,6 +267,63 @@ object CloudedVaultClient {
 
     fun recordLastBackupAt(context: Context, timestampMillis: Long = System.currentTimeMillis()) {
         prefs(context).edit().putLong(KEY_LAST_BACKUP_AT, timestampMillis).apply()
+    }
+
+    fun getLastSyncedSha256(context: Context): String? {
+        val raw = prefs(context).getString(KEY_LAST_SYNCED_SHA256, null)
+        return normalizeSha256(raw)
+    }
+
+    fun getLastSyncedFilename(context: Context): String? {
+        return prefs(context).getString(KEY_LAST_SYNCED_FILENAME, null)?.takeIf { it.isNotBlank() }
+    }
+
+    fun getLastSyncCheckAt(context: Context): Long {
+        return prefs(context).getLong(KEY_LAST_SYNC_CHECK_AT, 0L)
+    }
+
+    fun getLastCloudStatus(context: Context): CloudedSyncStatus {
+        val raw = prefs(context).getString(KEY_LAST_CLOUD_STATUS, null) ?: return CloudedSyncStatus.UNKNOWN
+        return CloudedSyncStatus.entries.firstOrNull { it.name == raw } ?: CloudedSyncStatus.UNKNOWN
+    }
+
+    fun recordLastSyncedBackup(
+        context: Context,
+        sha256Hex: String?,
+        filename: String? = null,
+        sizeBytes: Long = 0L,
+        timestampSeconds: Long = 0L,
+        syncedAtMillis: Long = System.currentTimeMillis(),
+    ) {
+        val editor = prefs(context).edit()
+            .putLong(KEY_LAST_BACKUP_AT, syncedAtMillis)
+            .putLong(KEY_LAST_SYNC_CHECK_AT, syncedAtMillis)
+            .putString(KEY_LAST_CLOUD_STATUS, CloudedSyncStatus.UP_TO_DATE.name)
+        val normalizedSha = normalizeSha256(sha256Hex)
+        if (normalizedSha != null) {
+            editor.putString(KEY_LAST_SYNCED_SHA256, normalizedSha)
+        }
+        if (!filename.isNullOrBlank()) {
+            editor.putString(KEY_LAST_SYNCED_FILENAME, filename)
+        }
+        if (sizeBytes > 0L) {
+            editor.putLong(KEY_LAST_SYNCED_SIZE_BYTES, sizeBytes)
+        }
+        if (timestampSeconds > 0L) {
+            editor.putLong(KEY_LAST_SYNCED_TIMESTAMP_SECONDS, timestampSeconds)
+        }
+        editor.apply()
+    }
+
+    fun recordLastSyncCheck(
+        context: Context,
+        status: CloudedSyncStatus,
+        checkedAtMillis: Long = System.currentTimeMillis(),
+    ) {
+        prefs(context).edit()
+            .putLong(KEY_LAST_SYNC_CHECK_AT, checkedAtMillis)
+            .putString(KEY_LAST_CLOUD_STATUS, status.name)
+            .apply()
     }
 
     fun checkAvailability(context: Context): CloudedAvailability {
@@ -281,6 +378,48 @@ object CloudedVaultClient {
         return MessageDigest.isEqual(
             a.toByteArray(Charsets.UTF_8),
             b.toByteArray(Charsets.UTF_8),
+        )
+    }
+
+    /**
+     * Case-insensitive constant-time comparison of two SHA-256 hex digests.
+     * Returns false if either digest is null, blank, or not a valid 64-char hex string.
+     */
+    fun sha256EqualsConstantTime(a: String?, b: String?): Boolean {
+        val normA = normalizeSha256(a) ?: return false
+        val normB = normalizeSha256(b) ?: return false
+        return constantTimeEquals(normA, normB)
+    }
+
+    /**
+     * Evaluates whether the local state matches the remote backup metadata returned by
+     * ACTION_CONNECT or ACTION_FETCH(EXTRA_LIST_ONLY = true) without downloading the archive.
+     */
+    fun evaluateRemoteBackupSync(
+        localSha256Hex: String?,
+        remote: CloudedRemoteBackupInfo,
+    ): CloudedSyncStatus {
+        if (!remote.hasBackup) {
+            return CloudedSyncStatus.NO_BACKUP
+        }
+        val remoteSha = normalizeSha256(remote.sha256Hex)
+            ?: return CloudedSyncStatus.MISSING_REMOTE_SHA256
+        val localSha = normalizeSha256(localSha256Hex)
+            ?: return CloudedSyncStatus.NO_LOCAL_BASELINE
+        return if (constantTimeEquals(localSha, remoteSha)) {
+            CloudedSyncStatus.UP_TO_DATE
+        } else {
+            CloudedSyncStatus.OUTDATED
+        }
+    }
+
+    fun evaluateRemoteBackupSync(
+        context: Context,
+        remote: CloudedRemoteBackupInfo,
+    ): CloudedSyncStatus {
+        return evaluateRemoteBackupSync(
+            localSha256Hex = getLastSyncedSha256(context),
+            remote = remote,
         )
     }
 
@@ -476,6 +615,24 @@ object CloudedVaultClient {
 
     // ---- ActivityResult parsers ----
 
+    private fun extractRemoteBackupInfo(
+        data: Intent,
+        defaultHasBackup: Boolean,
+    ): CloudedRemoteBackupInfo {
+        val backupList = data.getStringArrayListExtra(EXTRA_BACKUP_LIST)?.toList().orEmpty()
+        val backupCount = data.getIntExtra(EXTRA_BACKUP_COUNT, backupList.size)
+        val hasBackup = data.getBooleanExtra(EXTRA_HAS_BACKUP, defaultHasBackup)
+        return CloudedRemoteBackupInfo(
+            hasBackup = hasBackup,
+            filename = data.getStringExtra(EXTRA_FILENAME)?.takeIf { it.isNotBlank() },
+            sha256Hex = normalizeSha256(data.getStringExtra(EXTRA_SHA256)),
+            sizeBytes = data.getLongExtra(EXTRA_SIZE_BYTES, 0L),
+            timestampSeconds = data.getLongExtra(EXTRA_TIMESTAMP_SECONDS, 0L),
+            backupCount = backupCount,
+            backupList = backupList,
+        )
+    }
+
     fun parseConnectResult(
         context: Context,
         resultCode: Int,
@@ -502,7 +659,11 @@ object CloudedVaultClient {
         if (verifiedCert == null) {
             return CloudedConnectResult.Error(errCode ?: ERR_SIGNATURE_MISMATCH, null)
         }
-        return CloudedConnectResult.Connected(certSha256 = verifiedCert)
+        val remoteInfo = extractRemoteBackupInfo(data = data, defaultHasBackup = false)
+        return CloudedConnectResult.Connected(
+            certSha256 = verifiedCert,
+            remoteBackup = remoteInfo,
+        )
     }
 
     fun parseDepositResult(
@@ -532,6 +693,7 @@ object CloudedVaultClient {
             sizeBytes = data.getLongExtra(EXTRA_SIZE_BYTES, 0L),
             timestampSeconds = data.getLongExtra(EXTRA_TIMESTAMP_SECONDS, 0L),
             certSha256 = verifiedCert,
+            sha256Hex = normalizeSha256(data.getStringExtra(EXTRA_SHA256)),
         )
     }
 
@@ -559,23 +721,25 @@ object CloudedVaultClient {
             return CloudedFetchResult.Error(errCode ?: ERR_SIGNATURE_MISMATCH, null)
         }
 
-        val backupList = data.getStringArrayListExtra(EXTRA_BACKUP_LIST)?.toList().orEmpty()
-        val backupCount = data.getIntExtra(EXTRA_BACKUP_COUNT, backupList.size)
-        val hasBackup = data.getBooleanExtra(EXTRA_HAS_BACKUP, data.data != null)
+        val remoteInfo = extractRemoteBackupInfo(
+            data = data,
+            defaultHasBackup = if (listOnly) false else data.data != null,
+        )
 
         if (listOnly) {
             return CloudedFetchResult.BackupList(
                 certSha256 = verifiedCert,
-                backupCount = backupCount,
-                backups = backupList,
+                backupCount = remoteInfo.backupCount,
+                backups = remoteInfo.backupList,
+                remoteBackup = remoteInfo,
             )
         }
 
-        if (!hasBackup) {
+        if (!remoteInfo.hasBackup) {
             return CloudedFetchResult.NoBackupYet(
                 certSha256 = verifiedCert,
-                backupCount = backupCount,
-                backupList = backupList,
+                backupCount = remoteInfo.backupCount,
+                backupList = remoteInfo.backupList,
             )
         }
 
@@ -584,12 +748,12 @@ object CloudedVaultClient {
 
         return CloudedFetchResult.BackupAvailable(
             uri = uri,
-            sha256Hex = normalizeSha256(data.getStringExtra(EXTRA_SHA256)),
-            filename = data.getStringExtra(EXTRA_FILENAME)?.takeIf { it.isNotBlank() },
-            sizeBytes = data.getLongExtra(EXTRA_SIZE_BYTES, 0L),
-            timestampSeconds = data.getLongExtra(EXTRA_TIMESTAMP_SECONDS, 0L),
+            sha256Hex = remoteInfo.sha256Hex,
+            filename = remoteInfo.filename,
+            sizeBytes = remoteInfo.sizeBytes,
+            timestampSeconds = remoteInfo.timestampSeconds,
             certSha256 = verifiedCert,
-            backupList = backupList,
+            backupList = remoteInfo.backupList,
         )
     }
 

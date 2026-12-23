@@ -217,6 +217,12 @@ class NotesViewModel(
         }
     }
 
+    fun setCheckCloudSyncOnStartup(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setCheckCloudSyncOnStartup(enabled)
+        }
+    }
+
     suspend fun getNotesWithReminder(): List<NoteEntity> = repository.getNotesWithReminder()
 
     fun checkForAppUpdate(silent: Boolean = false) {

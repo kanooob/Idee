@@ -281,6 +281,39 @@ fun SettingsScreen(
                             testTag = "settings_data_menu_row",
                             onClick = onOpenDataMenu,
                         )
+                        SettingsDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 64.dp)
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SettingsIconBadge(icon = Icons.Outlined.Autorenew)
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.settings_clouded_startup_check_title),
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_clouded_startup_check_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Switch(
+                                checked = currentPrefs?.checkCloudSyncOnStartup ?: false,
+                                onCheckedChange = { enabled ->
+                                    viewModel.setCheckCloudSyncOnStartup(enabled)
+                                },
+                                modifier = Modifier.testTag("settings_clouded_startup_check_main_switch"),
+                            )
+                        }
                     }
 
                     SettingsGroup(title = stringResource(R.string.settings_group_app)) {

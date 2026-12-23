@@ -29,8 +29,10 @@ import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +74,7 @@ import com.example.clouded.BackupArtifact
 import com.example.clouded.CloudedConnectResult
 import com.example.clouded.CloudedDepositResult
 import com.example.clouded.CloudedFetchResult
+import com.example.clouded.CloudedSyncStatus
 import com.example.clouded.CloudedVaultClient
 import com.example.notifications.NoteReminderScheduler
 import com.example.ui.NotesViewModel
@@ -106,10 +110,16 @@ fun CloudedBackupSection(
     }
     var pinnedCert by remember { mutableStateOf<String?>(null) }
     var lastBackupAt by remember { mutableLongStateOf(0L) }
+    var lastSyncedSha256 by remember { mutableStateOf<String?>(null) }
+    var lastSyncCheckAt by remember { mutableLongStateOf(0L) }
+    var lastCloudStatus by remember { mutableStateOf(CloudedSyncStatus.UNKNOWN) }
 
     var isWorking by remember { mutableStateOf(false) }
     var activeAction by remember { mutableStateOf<String?>(null) }
     var activeRequestIsListOnly by remember { mutableStateOf(false) }
+    var activeCheckMode by remember { mutableStateOf<String?>(null) } // "list", "sync_check", "restore_check"
+    var pendingTargetFilename by remember { mutableStateOf<String?>(null) }
+    var pendingFullFetchTrigger by remember { mutableStateOf(false) }
     var pendingTempArtifact by remember { mutableStateOf<BackupArtifact?>(null) }
     var backupListToShow by remember { mutableStateOf<List<String>?>(null) }
     var showEmptyListDialog by remember { mutableStateOf(false) }
@@ -117,22 +127,44 @@ fun CloudedBackupSection(
 
     val refreshCloudedState: () -> Unit = {
         scope.launch {
+            data class CloudedSectionSnapshot(
+                val availability: com.example.clouded.CloudedAvailability,
+                val pinnedCert: String?,
+                val lastBackupAt: Long,
+                val lastSyncedSha256: String?,
+                val lastSyncCheckAt: Long,
+                val lastCloudStatus: CloudedSyncStatus,
+            )
             val snapshot = withContext(Dispatchers.IO) {
-                Triple(
-                    CloudedVaultClient.checkAvailability(context),
-                    CloudedVaultClient.getPinnedCertSha256(context),
-                    CloudedVaultClient.getLastBackupAt(context),
+                CloudedSectionSnapshot(
+                    availability = CloudedVaultClient.checkAvailability(context),
+                    pinnedCert = CloudedVaultClient.getPinnedCertSha256(context),
+                    lastBackupAt = CloudedVaultClient.getLastBackupAt(context),
+                    lastSyncedSha256 = CloudedVaultClient.getLastSyncedSha256(context),
+                    lastSyncCheckAt = CloudedVaultClient.getLastSyncCheckAt(context),
+                    lastCloudStatus = CloudedVaultClient.getLastCloudStatus(context),
                 )
             }
-            availability = snapshot.first
-            pinnedCert = snapshot.second
-            lastBackupAt = snapshot.third
+            availability = snapshot.availability
+            pinnedCert = snapshot.pinnedCert
+            lastBackupAt = snapshot.lastBackupAt
+            lastSyncedSha256 = snapshot.lastSyncedSha256
+            lastSyncCheckAt = snapshot.lastSyncCheckAt
+            lastCloudStatus = snapshot.lastCloudStatus
         }
     }
 
     val lastBackupLabel = remember(lastBackupAt) {
         if (lastBackupAt > 0L) {
             SimpleDateFormat("dd/MM 'à' HH:mm", Locale.FRANCE).format(Date(lastBackupAt))
+        } else {
+            null
+        }
+    }
+
+    val lastCheckLabel = remember(lastSyncCheckAt) {
+        if (lastSyncCheckAt > 0L) {
+            SimpleDateFormat("dd/MM 'à' HH:mm", Locale.FRANCE).format(Date(lastSyncCheckAt))
         } else {
             null
         }
@@ -159,11 +191,19 @@ fun CloudedBackupSection(
         when (val outcome = CloudedVaultClient.parseConnectResult(context, result.resultCode, result.data)) {
             is CloudedConnectResult.Connected -> {
                 pinnedCert = outcome.certSha256
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.settings_clouded_connect_success),
-                    Toast.LENGTH_LONG,
-                ).show()
+                val syncStatus = CloudedVaultClient.evaluateRemoteBackupSync(context, outcome.remoteBackup)
+                val now = System.currentTimeMillis()
+                CloudedVaultClient.recordLastSyncCheck(context, syncStatus, now)
+                lastSyncCheckAt = now
+                lastCloudStatus = syncStatus
+                val statusMsg = when (syncStatus) {
+                    CloudedSyncStatus.UP_TO_DATE ->
+                        "${context.getString(R.string.settings_clouded_connect_success)} • ${context.getString(R.string.settings_clouded_sync_up_to_date_short)}"
+                    CloudedSyncStatus.OUTDATED ->
+                        "${context.getString(R.string.settings_clouded_connect_success)} • ${context.getString(R.string.settings_clouded_sync_outdated)}"
+                    else -> context.getString(R.string.settings_clouded_connect_success)
+                }
+                Toast.makeText(context, statusMsg, Toast.LENGTH_LONG).show()
             }
             is CloudedConnectResult.Error -> {
                 val msg = CloudedVaultClient.formatErrorMessage(
@@ -188,8 +228,21 @@ fun CloudedBackupSection(
         when (val outcome = CloudedVaultClient.parseDepositResult(context, result.resultCode, result.data)) {
             is CloudedDepositResult.Deposited -> {
                 val now = System.currentTimeMillis()
-                CloudedVaultClient.recordLastBackupAt(context, now)
+                val depositedSha = outcome.sha256Hex ?: artifactToDelete?.sha256Hex
+                CloudedVaultClient.recordLastSyncedBackup(
+                    context = context,
+                    sha256Hex = depositedSha,
+                    filename = outcome.filename ?: artifactToDelete?.file?.name,
+                    sizeBytes = if (outcome.sizeBytes > 0L) outcome.sizeBytes else (artifactToDelete?.sizeBytes ?: 0L),
+                    timestampSeconds = if (outcome.timestampSeconds > 0L) outcome.timestampSeconds else (now / 1000L),
+                    syncedAtMillis = now,
+                )
                 lastBackupAt = now
+                lastSyncCheckAt = now
+                lastCloudStatus = CloudedSyncStatus.UP_TO_DATE
+                if (!depositedSha.isNullOrBlank()) {
+                    lastSyncedSha256 = depositedSha
+                }
                 pinnedCert = outcome.certSha256
                 val msg = if (!outcome.filename.isNullOrBlank()) {
                     context.getString(R.string.settings_clouded_export_success, outcome.filename)
@@ -213,7 +266,9 @@ fun CloudedBackupSection(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         val wasListOnly = activeRequestIsListOnly
+        val checkMode = activeCheckMode
         activeRequestIsListOnly = false
+        activeCheckMode = null
 
         val outcome = CloudedVaultClient.parseFetchResult(
             context = context,
@@ -237,6 +292,21 @@ fun CloudedBackupSection(
                         }
                         viewModel.restoreFromCloudedJson(rawJson = jsonContent)
                             .onSuccess { count ->
+                                val now = System.currentTimeMillis()
+                                CloudedVaultClient.recordLastSyncedBackup(
+                                    context = context,
+                                    sha256Hex = outcome.sha256Hex,
+                                    filename = outcome.filename,
+                                    sizeBytes = outcome.sizeBytes,
+                                    timestampSeconds = outcome.timestampSeconds,
+                                    syncedAtMillis = now,
+                                )
+                                lastBackupAt = now
+                                lastSyncCheckAt = now
+                                lastCloudStatus = CloudedSyncStatus.UP_TO_DATE
+                                if (!outcome.sha256Hex.isNullOrBlank()) {
+                                    lastSyncedSha256 = outcome.sha256Hex
+                                }
                                 CloudedVaultClient.markInitialRestoreCheckDone(context)
                                 val msg = if (count > 0) {
                                     context.getString(R.string.settings_clouded_restore_success, count)
@@ -276,6 +346,10 @@ fun CloudedBackupSection(
             }
             is CloudedFetchResult.NoBackupYet -> {
                 pinnedCert = outcome.certSha256
+                val now = System.currentTimeMillis()
+                CloudedVaultClient.recordLastSyncCheck(context, CloudedSyncStatus.NO_BACKUP, now)
+                lastSyncCheckAt = now
+                lastCloudStatus = CloudedSyncStatus.NO_BACKUP
                 CloudedVaultClient.markInitialRestoreCheckDone(context)
                 isWorking = false
                 activeAction = null
@@ -287,17 +361,69 @@ fun CloudedBackupSection(
             }
             is CloudedFetchResult.BackupList -> {
                 pinnedCert = outcome.certSha256
-                isWorking = false
-                activeAction = null
-                if (outcome.backups.isEmpty()) {
-                    showEmptyListDialog = true
-                } else {
-                    backupListToShow = outcome.backups
+                val remote = outcome.remoteBackup
+                val syncStatus = CloudedVaultClient.evaluateRemoteBackupSync(context, remote)
+                val now = System.currentTimeMillis()
+                CloudedVaultClient.recordLastSyncCheck(context, syncStatus, now)
+                lastSyncCheckAt = now
+                lastCloudStatus = syncStatus
+
+                when (checkMode) {
+                    "restore_check", "sync_check" -> {
+                        scope.launch {
+                            val hasLocalNotes = withContext(Dispatchers.IO) {
+                                viewModel.hasAnyLocalNotes()
+                            }
+                            when {
+                                syncStatus == CloudedSyncStatus.NO_BACKUP -> {
+                                    CloudedVaultClient.markInitialRestoreCheckDone(context)
+                                    isWorking = false
+                                    activeAction = null
+                                    pendingTargetFilename = null
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.settings_clouded_sync_no_backup),
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                                syncStatus == CloudedSyncStatus.UP_TO_DATE && (checkMode == "sync_check" || hasLocalNotes) -> {
+                                    isWorking = false
+                                    activeAction = null
+                                    pendingTargetFilename = null
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.settings_clouded_sync_up_to_date),
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                                else -> {
+                                    val msgRes = if (syncStatus == CloudedSyncStatus.MISSING_REMOTE_SHA256) {
+                                        R.string.settings_clouded_sync_missing_sha
+                                    } else {
+                                        R.string.settings_clouded_sync_downloading
+                                    }
+                                    Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_SHORT).show()
+                                    pendingTargetFilename = pendingTargetFilename ?: remote.filename
+                                    pendingFullFetchTrigger = true
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        isWorking = false
+                        activeAction = null
+                        if (outcome.backups.isEmpty()) {
+                            showEmptyListDialog = true
+                        } else {
+                            backupListToShow = outcome.backups
+                        }
+                    }
                 }
             }
             is CloudedFetchResult.Error -> {
                 isWorking = false
                 activeAction = null
+                pendingTargetFilename = null
                 val msg = CloudedVaultClient.formatErrorMessage(
                     context = context,
                     errorCode = outcome.errorCode,
@@ -305,6 +431,41 @@ fun CloudedBackupSection(
                 )
                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
             }
+        }
+    }
+
+    LaunchedEffect(pendingFullFetchTrigger) {
+        if (!pendingFullFetchTrigger) return@LaunchedEffect
+        pendingFullFetchTrigger = false
+        val target = pendingTargetFilename
+        pendingTargetFilename = null
+        try {
+            activeAction = "restore"
+            activeRequestIsListOnly = false
+            activeCheckMode = null
+            val intent = CloudedVaultClient.buildFetchIntent(
+                targetFilename = target,
+                listOnly = false,
+                includeBackupList = false,
+            )
+            fetchLauncher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            isWorking = false
+            activeAction = null
+            refreshCloudedState()
+            Toast.makeText(
+                context,
+                context.getString(R.string.settings_clouded_not_installed_toast),
+                Toast.LENGTH_LONG,
+            ).show()
+        } catch (_: Exception) {
+            isWorking = false
+            activeAction = null
+            Toast.makeText(
+                context,
+                context.getString(R.string.settings_clouded_restore_error),
+                Toast.LENGTH_LONG,
+            ).show()
         }
     }
 
@@ -397,46 +558,57 @@ fun CloudedBackupSection(
         }
     }
 
-    val launchFetch: (listOnly: Boolean, targetFilename: String?) -> Unit = { listOnly, targetFilename ->
-        if (!availability.isInstalled || !availability.supportsFetch) {
-            Toast.makeText(
-                context,
-                context.getString(R.string.settings_clouded_not_installed_toast),
-                Toast.LENGTH_LONG,
-            ).show()
-        } else if (!isWorking) {
-            try {
-                isWorking = true
-                activeAction = if (listOnly) "list" else "restore"
-                activeRequestIsListOnly = listOnly
-                val intent = CloudedVaultClient.buildFetchIntent(
-                    targetFilename = targetFilename,
-                    listOnly = listOnly,
-                    includeBackupList = listOnly,
-                )
-                fetchLauncher.launch(intent)
-            } catch (_: ActivityNotFoundException) {
-                isWorking = false
-                activeAction = null
-                activeRequestIsListOnly = false
-                refreshCloudedState()
+    val launchFetch: (listOnly: Boolean, targetFilename: String?, checkMode: String?) -> Unit =
+        { listOnly, targetFilename, checkMode ->
+            if (!availability.isInstalled || !availability.supportsFetch) {
                 Toast.makeText(
                     context,
                     context.getString(R.string.settings_clouded_not_installed_toast),
                     Toast.LENGTH_LONG,
                 ).show()
-            } catch (_: Exception) {
-                isWorking = false
-                activeAction = null
-                activeRequestIsListOnly = false
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.settings_clouded_restore_error),
-                    Toast.LENGTH_LONG,
-                ).show()
+            } else if (!isWorking) {
+                try {
+                    isWorking = true
+                    activeAction = when (checkMode) {
+                        "sync_check" -> "sync_check"
+                        "restore_check" -> "restore"
+                        else -> if (listOnly) "list" else "restore"
+                    }
+                    activeRequestIsListOnly = listOnly
+                    activeCheckMode = checkMode
+                    pendingTargetFilename = targetFilename
+                    val intent = CloudedVaultClient.buildFetchIntent(
+                        targetFilename = targetFilename,
+                        listOnly = listOnly,
+                        includeBackupList = checkMode == "list",
+                    )
+                    fetchLauncher.launch(intent)
+                } catch (_: ActivityNotFoundException) {
+                    isWorking = false
+                    activeAction = null
+                    activeRequestIsListOnly = false
+                    activeCheckMode = null
+                    pendingTargetFilename = null
+                    refreshCloudedState()
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.settings_clouded_not_installed_toast),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                } catch (_: Exception) {
+                    isWorking = false
+                    activeAction = null
+                    activeRequestIsListOnly = false
+                    activeCheckMode = null
+                    pendingTargetFilename = null
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.settings_clouded_restore_error),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
             }
         }
-    }
 
     val canConnect = availability.isInstalled && availability.supportsConnect && !isWorking
     val canDeposit = availability.isInstalled && availability.supportsDeposit && !isWorking
@@ -570,6 +742,39 @@ fun CloudedBackupSection(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    if (!lastSyncedSha256.isNullOrBlank()) {
+                        Text(
+                            text = stringResource(
+                                R.string.settings_clouded_sync_sha_label,
+                                lastSyncedSha256.orEmpty().take(12),
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (lastCheckLabel != null) {
+                        val checkSuffix = when (lastCloudStatus) {
+                            CloudedSyncStatus.UP_TO_DATE -> " • ${stringResource(R.string.settings_clouded_sync_up_to_date_short)}"
+                            CloudedSyncStatus.OUTDATED -> " • ${stringResource(R.string.settings_clouded_sync_outdated)}"
+                            else -> ""
+                        }
+                        Text(
+                            text = stringResource(
+                                R.string.settings_clouded_sync_last_check,
+                                lastCheckLabel,
+                            ) + checkSuffix,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (lastCloudStatus == CloudedSyncStatus.UP_TO_DATE) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 if (availability.isReady) {
                     Spacer(modifier = Modifier.width(8.dp))
@@ -640,7 +845,7 @@ fun CloudedBackupSection(
                 }
 
                 FilledTonalButton(
-                    onClick = { launchFetch(false, null) },
+                    onClick = { launchFetch(true, null, "restore_check") },
                     enabled = canFetch,
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
@@ -715,7 +920,7 @@ fun CloudedBackupSection(
                 }
 
                 OutlinedButton(
-                    onClick = { launchFetch(true, null) },
+                    onClick = { launchFetch(true, null, "list") },
                     enabled = canFetch,
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
@@ -746,6 +951,39 @@ fun CloudedBackupSection(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+
+            OutlinedButton(
+                onClick = { launchFetch(true, null, "sync_check") },
+                enabled = canFetch,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("settings_clouded_check_sync_button"),
+            ) {
+                if (activeAction == "sync_check") {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Sync,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.settings_clouded_check_sync_button),
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
 
@@ -800,6 +1038,60 @@ fun CloudedBackupSection(
                     viewModel.setAutoCloudedBackupAfterNote(enabled)
                 },
                 modifier = Modifier.testTag("settings_clouded_auto_backup_switch"),
+            )
+        }
+
+        SettingsDivider()
+        val startupCheckEnabled = userPrefs?.checkCloudSyncOnStartup ?: false
+        val canToggleStartupCheck = availability.isInstalled && availability.supportsFetch && isPaired
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .alpha(if (canToggleStartupCheck || startupCheckEnabled) 1f else 0.5f)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SettingsIconBadge(
+                icon = Icons.Outlined.CloudSync,
+                containerColor = if (canToggleStartupCheck || startupCheckEnabled) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                tint = if (canToggleStartupCheck || startupCheckEnabled) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.settings_clouded_startup_check_title),
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = if (canToggleStartupCheck || startupCheckEnabled) {
+                        stringResource(R.string.settings_clouded_startup_check_desc)
+                    } else {
+                        stringResource(R.string.settings_clouded_startup_check_requires_pairing)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Switch(
+                checked = startupCheckEnabled,
+                enabled = canToggleStartupCheck || startupCheckEnabled,
+                onCheckedChange = { enabled ->
+                    viewModel.setCheckCloudSyncOnStartup(enabled)
+                },
+                modifier = Modifier.testTag("settings_clouded_startup_check_switch"),
             )
         }
 
@@ -873,6 +1165,8 @@ fun CloudedBackupSection(
                     onClick = {
                         CloudedVaultClient.clearPairing(context)
                         pinnedCert = null
+                        lastSyncCheckAt = 0L
+                        lastCloudStatus = CloudedSyncStatus.UNKNOWN
                         showUnpairDialog = false
                         Toast.makeText(
                             context,
@@ -920,7 +1214,7 @@ fun CloudedBackupSection(
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable {
                                     backupListToShow = null
-                                    launchFetch(false, filename)
+                                    launchFetch(true, filename, "restore_check")
                                 }
                                 .testTag("clouded_backup_item"),
                         ) {

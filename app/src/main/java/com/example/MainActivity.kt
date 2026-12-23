@@ -38,6 +38,7 @@ import com.example.ui.NoteEditorViewModel
 import com.example.ui.NotesViewModel
 import com.example.ui.formatRelativeDateTime
 import com.example.ui.components.CloudedFirstLaunchRestoreHost
+import com.example.ui.components.CloudedStartupSyncHost
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.NoteEditorScreen
 import com.example.ui.screens.ProjectNotesScreen
@@ -194,7 +195,13 @@ fun MesIdeeApp(
 
         when (val outcome = CloudedVaultClient.parseDepositResult(context, result.resultCode, result.data)) {
             is CloudedDepositResult.Deposited -> {
-                CloudedVaultClient.recordLastBackupAt(context)
+                CloudedVaultClient.recordLastSyncedBackup(
+                    context = context,
+                    sha256Hex = outcome.sha256Hex ?: artifactToDelete?.sha256Hex,
+                    filename = outcome.filename ?: artifactToDelete?.file?.name,
+                    sizeBytes = if (outcome.sizeBytes > 0L) outcome.sizeBytes else (artifactToDelete?.sizeBytes ?: 0L),
+                    timestampSeconds = if (outcome.timestampSeconds > 0L) outcome.timestampSeconds else (System.currentTimeMillis() / 1000L),
+                )
                 val msg = if (!outcome.filename.isNullOrBlank()) {
                     toastContext.getString(R.string.settings_clouded_export_success, outcome.filename)
                 } else {
@@ -263,6 +270,11 @@ fun MesIdeeApp(
     CloudedFirstLaunchRestoreHost(
         viewModel = notesViewModel,
         completeOnboardingIfBlank = false,
+    )
+
+    CloudedStartupSyncHost(
+        viewModel = notesViewModel,
+        enabled = prefs.checkCloudSyncOnStartup,
     )
 
     NavHost(

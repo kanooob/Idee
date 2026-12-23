@@ -50,8 +50,16 @@ class CloudedBackupWorker(
                 appName = applicationContext.getString(R.string.app_name),
             )
             applicationContext.sendBroadcast(responseIntent)
-            CloudedVaultClient.recordLastBackupAt(applicationContext)
+            CloudedVaultClient.recordLastSyncedBackup(
+                context = applicationContext,
+                sha256Hex = artifact.sha256Hex,
+                filename = artifact.file.name,
+                sizeBytes = artifact.sizeBytes,
+                timestampSeconds = System.currentTimeMillis() / 1000L,
+            )
             Result.success()
+        } catch (_: SecurityException) {
+            Result.failure()
         } catch (_: Exception) {
             Result.retry()
         }
