@@ -9,22 +9,25 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -212,39 +215,27 @@ fun NoteEditorScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding(),
-        bottomBar = {
-            if (!uiState.isPreviewMode) {
-                MarkdownToolbar(
-                    canUndo = uiState.canUndo,
-                    canRedo = uiState.canRedo,
-                    onBoldClick = { viewModel.insertMarkdownSnippet("**", "**") },
-                    onItalicClick = { viewModel.insertMarkdownSnippet("*", "*") },
-                    onBulletClick = { viewModel.insertMarkdownSnippet("- ", linePrefix = true) },
-                    onTaskClick = { viewModel.insertMarkdownSnippet("- [ ] ", linePrefix = true) },
-                    onQuoteClick = { viewModel.insertMarkdownSnippet("> ", linePrefix = true) },
-                    onUndoClick = { viewModel.undo() },
-                    onRedoClick = { viewModel.redo() },
-                )
-            } else {
-                Spacer(modifier = Modifier.navigationBarsPadding())
-            }
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .statusBarsPadding(),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxSize(),
+        topBar = {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth(),
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(
+                                WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+                            ),
+                        ),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                 IconButton(
                     onClick = { handleExit(false) },
                     modifier = Modifier.testTag("editor_back_button"),
@@ -378,6 +369,9 @@ fun NoteEditorScreen(
                             },
                             onClick = {
                                 showTopMenu = false
+                                if (!uiState.isPreviewMode) {
+                                    keyboardController?.hide()
+                                }
                                 viewModel.togglePreviewMode()
                             },
                             modifier = Modifier.testTag("editor_toggle_preview_button"),
@@ -467,10 +461,45 @@ fun NoteEditorScreen(
                         }
                     }
                 }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                }
             }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-
+        },
+        bottomBar = {
+            if (!uiState.isPreviewMode) {
+                MarkdownToolbar(
+                    canUndo = uiState.canUndo,
+                    canRedo = uiState.canRedo,
+                    onBoldClick = { viewModel.insertMarkdownSnippet("**", "**") },
+                    onItalicClick = { viewModel.insertMarkdownSnippet("*", "*") },
+                    onBulletClick = { viewModel.insertMarkdownSnippet("- ", linePrefix = true) },
+                    onTaskClick = { viewModel.insertMarkdownSnippet("- [ ] ", linePrefix = true) },
+                    onQuoteClick = { viewModel.insertMarkdownSnippet("> ", linePrefix = true) },
+                    onUndoClick = { viewModel.undo() },
+                    onRedoClick = { viewModel.redo() },
+                )
+            } else {
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom),
+                        ),
+                )
+            }
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
+                ),
+        ) {
             val verticalScroll = rememberScrollState()
             val noteLineHeightSp = 28.sp
             val fallbackLineHeightPx = with(density) { noteLineHeightSp.toPx() }
@@ -492,7 +521,7 @@ fun NoteEditorScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(verticalScroll)
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                    .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp),
             ) {
                 if (uiState.isNotDone) {
                     Surface(
@@ -764,11 +793,17 @@ private fun MarkdownToolbar(
     Surface(
         color = MaterialTheme.colorScheme.background,
         tonalElevation = 2.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding(),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(
+                        WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
+                    ),
+                ),
+        ) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(
                 modifier = Modifier
@@ -776,58 +811,63 @@ private fun MarkdownToolbar(
                     .padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(
-                    onClick = onBoldClick,
-                    modifier = Modifier.testTag("md_btn_bold"),
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FormatBold,
-                        contentDescription = stringResource(R.string.md_action_bold),
-                        modifier = Modifier.size(20.dp),
-                    )
+                    IconButton(
+                        onClick = onBoldClick,
+                        modifier = Modifier.testTag("md_btn_bold"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FormatBold,
+                            contentDescription = stringResource(R.string.md_action_bold),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onItalicClick,
+                        modifier = Modifier.testTag("md_btn_italic"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FormatItalic,
+                            contentDescription = stringResource(R.string.md_action_italic),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onBulletClick,
+                        modifier = Modifier.testTag("md_btn_list"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                            contentDescription = stringResource(R.string.md_action_list),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onTaskClick,
+                        modifier = Modifier.testTag("md_btn_task"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CheckBox,
+                            contentDescription = stringResource(R.string.md_action_task),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onQuoteClick,
+                        modifier = Modifier.testTag("md_btn_quote"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.FormatQuote,
+                            contentDescription = stringResource(R.string.md_action_quote),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
-                IconButton(
-                    onClick = onItalicClick,
-                    modifier = Modifier.testTag("md_btn_italic"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FormatItalic,
-                        contentDescription = stringResource(R.string.md_action_italic),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                IconButton(
-                    onClick = onBulletClick,
-                    modifier = Modifier.testTag("md_btn_list"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
-                        contentDescription = stringResource(R.string.md_action_list),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                IconButton(
-                    onClick = onTaskClick,
-                    modifier = Modifier.testTag("md_btn_task"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CheckBox,
-                        contentDescription = stringResource(R.string.md_action_task),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                IconButton(
-                    onClick = onQuoteClick,
-                    modifier = Modifier.testTag("md_btn_quote"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.FormatQuote,
-                        contentDescription = stringResource(R.string.md_action_quote),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
 
                 VerticalDivider(
                     color = MaterialTheme.colorScheme.outlineVariant,
